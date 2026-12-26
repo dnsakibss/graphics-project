@@ -9,10 +9,16 @@ static std::vector<Inst> insts;
 struct Batch {
     int base, nb, nd;
     float x, z, r;
+    std::vector<Inst> late;  // detail that arrived after the batch was made
+    GLuint vbo;
+    bool stale;
 };
 static std::vector<Batch> batches;
 static bool instDirty = true;
+static void dropBuffer(GLuint b);
 void clearBatches() {
+    for (Batch &b : batches)
+        if (b.vbo) dropBuffer(b.vbo);
     insts.clear();
     batches.clear();
     instDirty = true;
@@ -20,14 +26,20 @@ void clearBatches() {
 int instanceCount() {
     return (int)insts.size();
 }
-void addBatch(const std::vector<Inst> &b, const std::vector<Inst> &d, float x, float z, float r) {
-    Batch q = {(int)insts.size(), (int)b.size(), (int)d.size(), x, z, r};
+int addBatch(const std::vector<Inst> &b, const std::vector<Inst> &d, float x, float z, float r) {
+    Batch q = {(int)insts.size(), (int)b.size(), (int)d.size(), x, z, r, std::vector<Inst>(), 0, false};
     insts.insert(insts.end(), b.begin(), b.end());
     insts.insert(insts.end(), d.begin(), d.end());
     batches.push_back(q);
     instDirty = true;
+    return (int)batches.size() - 1;
+}
+void setDetail(int i, const std::vector<Inst> &d) {
+    batches[i].late = d;
+    batches[i].stale = true;
 }
 #ifdef __APPLE__
+static void dropBuffer(GLuint) {}
 bool initRenderer() {
     return false;
 }
@@ -63,7 +75,7 @@ typedef std::ptrdiff_t GxSize;
                     X(void, Uniform3fv,                                                                                \
                       (GLint, GLsizei, const GLfloat *)) X(void, Uniform4fv, (GLint, GLsizei, const GLfloat *))        \
                         X(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat *))                        \
-                            X(void, GenBuffers, (GLsizei, GLuint *)) X(void, BindBuffer, (GLenum, GLuint)) X(          \
+                            X(void, GenBuffers, (GLsizei, GLuint *)) X(void, DeleteBuffers, (GLsizei, const GLuint *)) X(void, BindBuffer, (GLenum, GLuint)) X(          \
                                 void,                                                                                  \
                                 BufferData,                                                                            \
                                 (GLenum, GxSize, const void *, GLenum)) X(void, GenVertexArrays, (GLsizei, GLuint *))  \
@@ -111,6 +123,9 @@ enum {
     BORDER = 0x812D
 };
 
+static void dropBuffer(GLuint b) {
+    gxDeleteBuffers(1, &b);
+}
 struct Prog {
     GLuint id;
     std::vector<std::pair<std::string, GLint> > loc;
@@ -616,13 +631,22 @@ void drawBatches(const View &v, float dd) {
     gxBindVertexArray(vao);
     gxBindBuffer(ABUF, instVbo);
     for (size_t i = 0; i < batches.size(); i++) {
-        const Batch &b = batches[i];
+        Batch &b = batches[i];
         if (!visible(v, b.x, b.z, b.r)) continue;
-        int n = b.nb + (dist2d(b.x, b.z, v.eye.x, v.eye.z) - b.r < dd ? b.nd : 0);
-        if (!n) continue;
+        bool close = dist2d(b.x, b.z, v.eye.x, v.eye.z) - b.r < dd;
+        int n = b.nb + (close ? b.nd : 0);
         size_t o = b.base * sizeof(Inst);
         for (int k = 0; k < 3; k++) gxVertexAttribPointer(2 + k, 4, GL_FLOAT, 0, sizeof(Inst), (void *)(o + k * 16));
-        gxDrawArraysInstanced(GL_TRIANGLES, 0, 30, n);
+        if (n) gxDrawArraysInstanced(GL_TRIANGLES, 0, 30, n);
+        if (!close || (b.late.empty() && !b.stale)) continue;
+        if (!b.vbo) gxGenBuffers(1, &b.vbo);
+        gxBindBuffer(ABUF, b.vbo);
+        if (b.stale)
+            gxBufferData(ABUF, b.late.size() * sizeof(Inst), b.late.empty() ? 0 : &b.late[0], STATIC);
+        b.stale = false;
+        for (int k = 0; k < 3; k++) gxVertexAttribPointer(2 + k, 4, GL_FLOAT, 0, sizeof(Inst), (void *)(size_t)(k * 16));
+        if (!b.late.empty()) gxDrawArraysInstanced(GL_TRIANGLES, 0, 30, (int)b.late.size());
+        gxBindBuffer(ABUF, instVbo);
     }
     gxBindVertexArray(0);
     gxBindBuffer(ABUF, 0);

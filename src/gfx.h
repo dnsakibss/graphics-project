@@ -27,7 +27,8 @@ enum Tex {
 };
 extern GLuint tex[T_COUNT];
 
-enum CarType { C_COMPACT, C_SEDAN, C_SPORT, C_PICKUP, C_VAN, C_TAXI, C_POLICE, C_TYPES };
+enum CarType { C_COMPACT, C_SEDAN, C_SPORT, C_PICKUP, C_VAN, C_TAXI, C_POLICE, C_WAGON, C_SUV, C_CROSS, C_CIVIC, C_LUXURY,
+               C_CNG, C_RICKSHAW, C_BUS, C_TYPES };
 struct CarSpec {
     const char *name;
     float halfL, halfW, height, accel, top, grip, mass, wheelZ, wheelR;
@@ -35,12 +36,15 @@ struct CarSpec {
 extern const CarSpec SPEC[C_TYPES];
 
 void initGfx();
+void initCars();
 // quad with a normal pointing away from `inside`
 void quadOut(V3 a, V3 b, V3 c, V3 d, V3 inside);
 void box(float x0, float y0, float z0, float x1, float y1, float z1);           // needs glBegin(GL_QUADS)
 void cylinder(float x, float y0, float z, float r0, float r1, float h, int n);  // needs glBegin(GL_QUADS)
 void col(V3 c, float k = 1);
 void drawCarBody(int type, V3 paint, float steer, float roll);  // origin on the ground between the wheels
+V3 plateAt(int type, bool front);
+void drawPlates(int type, const std::string &plate, float dist);
 struct Look {
     V3 skin, top, legs, hair;
     bool bag;

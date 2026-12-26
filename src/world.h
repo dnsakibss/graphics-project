@@ -1,4 +1,5 @@
-// Port Calder: roads, buildings, props and collision.
+// The world: collision, props and drawing for every map. Port Calder itself is generated here,
+// real cities come from city.cpp.
 #pragma once
 #include "gfx.h"
 
@@ -13,6 +14,7 @@ enum Zone { Z_TOWER, Z_MID, Z_HOME, Z_WORKS, Z_PARK, Z_PLAZA, Z_GARAGE };
 struct Box3 {
     float x0, z0, x1, z1, y1;
     bool big;
+    float cs, sn;  // the box is turned about its own centre: its long axis points along (cs, sn)
 };
 struct Building {
     float x0, z0, x1, z1, y0, y1;
@@ -39,12 +41,21 @@ extern std::vector<Prop> trees, lamps;
 extern std::vector<Ramp> ramps;
 extern std::vector<Spot> spots;
 
-const V3 DEPOT(280, 0, 326), GARAGE(440, 0, 200), CLINIC(200, 0, 486), STATION(360, 0, 154), LIGHTHOUSE(668, 0, 668);
+extern V3 DEPOT, GARAGE, CLINIC, STATION;  // set by loadMap
+const V3 LIGHTHOUSE(668, 0, 668);
 
 Zone zoneOf(int bx, int bz);
-void initWorld();
+struct MapInfo {
+    std::string file, title;  // an empty file means Port Calder
+};
+extern std::vector<MapInfo> maps;
+extern int mapNow;
+void initWorld();     // finds the maps and builds the shared models
+bool loadMap(int i);  // falls back to Port Calder if the file is missing
+void clearSolids(float x0, float z0, float x1, float z1, float cell);
+void addSolid(float x0, float z0, float x1, float z1, float h, bool big = true, float cs = 1, float sn = 0);
 bool isWater(float x, float z);
-float groundH(float x, float z);
+float groundH(float x, float z, float y = 0);  // y picks the level where a flyover crosses a street
 // Pushes a circle out of anything solid. Returns true and the push direction on contact.
 bool pushOut(float &x, float &z, float r, float y, V3 *n);
 bool insideBuilding(float x, float y, float z);
@@ -57,8 +68,16 @@ struct View {
     float fogEnd;
 };
 bool visible(const View &v, float x, float z, float r);
+struct Sign {
+    float x, y, z, yaw, size;
+    const char *text;
+    V3 color, back;
+    float wide;  // fixed board width, or 0 to fit the text
+};
+void drawSign(const Sign &s, float dist, float night);
+extern GLuint lampList, signalList;
 void drawSea(float t);
-void drawGround();
+void drawGround(const View &v);
 void drawShadowsStatic(const View &v, V3 sun);  // flattened silhouettes for the stencil
 void drawBuildings(const View &v, float night);
 void drawDetails(const View &v);  // everything that is not an instanced box

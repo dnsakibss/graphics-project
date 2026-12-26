@@ -1,0 +1,82 @@
+// Real cities: loads a .city file made by tools/make_city.py from open map data and
+// gives the game its streets, routes, traffic lights, collision and drawing.
+#pragma once
+#include "world.h"
+
+struct RoadNode {
+    float x, z, y;
+    int signal;   // junction group with traffic lights, or -1
+    float clear;  // half the width of the widest street here
+    bool core;    // on a street that leads somewhere, not in a dead end
+    std::vector<int> out;
+};
+struct RoadEdge {
+    int a, b;
+    float half;
+    int rank;  // 1 lane, 2 street, 3 avenue, 4 to 6 main roads
+    bool oneway;
+    int deck, name;
+    float len, dx, dz;
+};
+// A directed street is edge * 2, plus 1 when driven from b to a.
+struct Way {
+    int from, to;
+    float dx, dz, half, len;
+    const RoadEdge *e;
+    bool wrong;  // against a one-way street
+};
+struct Tower {  // one building box
+    float x, z, hx, hz, cs, sn;
+    int floors, kind;  // 0 flats, 1 shops and offices, 2 tin shed, 3 mosque, 4 school or hospital
+    int face;          // side towards the nearest street: 0 +long, 1 -long, 2 +short, 3 -short
+    float gap;         // distance to that street's edge
+    int rank;
+    float h;
+};
+extern bool cityOn;
+extern int cityHand;  // +1 drives on the left, -1 on the right
+extern std::vector<RoadNode> nodes;
+extern std::vector<RoadEdge> roads;
+extern std::vector<Tower> towers;
+extern std::vector<std::string> streetNames;
+extern std::vector<float> greens, lakes;  // triangles, x and z
+extern float mapX0, mapZ0, mapX1, mapZ1;
+
+bool cityLoad(const std::string &path);
+void cityClear();
+V3 cityPlace(const char *key);  // a stopping point at the kerb of the nearest street
+bool cityWater(float x, float z);
+float cityHeight(float x, float z, float y);
+bool cityEdges(float &x, float &z, float r, float y, V3 *n);  // map border and flyover walls
+float roadGap(float x, float z);                              // metres to the nearest asphalt, negative on it
+
+Way wayOf(int d);
+// Closest street to a point; y picks the level. Returns an edge number or -1, t is the distance along it.
+int nearRoad(float x, float z, float y, float *t = 0, float *side = 0, int minRank = 1, bool groundOnly = false);
+int nearWay(float x, float z, float y, float yaw);  // the same, but in the direction of travel
+float laneOffset(int d, int lane);                  // metres to the left of the centre line
+V3 wayPoint(int d, float t, float left);
+const char *streetAt(float x, float z, float y);
+struct RouteField {
+    V3 to;
+    bool ok;
+    std::vector<float> d;  // driving cost from every node to the target
+    int street;            // where the target is
+    float at;
+};
+const RouteField &routeField(V3 target);
+int nextWay(int d, const RouteField *field, int minRank, Rng &g);
+std::vector<V3> cityRoute(V3 from, V3 to);
+int citySignal(int d, float t);  // light at the end of a street: 0 green, 1 amber, 2 red
+
+// cityview.cpp
+void cityBuildView();
+void cityDropView();
+void cityDrawGround(const View &v);
+void cityDrawBuildings(const View &v, float night);
+void cityDrawDetails(const View &v);
+void cityDrawSigns(const View &v, float night);
+void cityDrawSignals(const View &v);
+void citySignalGlows(const View &v, float t, float night);
+void cityDrawShadows(const View &v, V3 sun);
+void cityDrawMap(float x, float z, float range);  // streets, water and parks for the minimap

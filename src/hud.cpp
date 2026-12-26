@@ -1,5 +1,6 @@
 // Everything drawn flat on the screen: map, meters, messages, title and pause screens.
 #include "hud.h"
+#include "city.h"
 static const V3 AMBER(1, .72f, .25f), TEAL(.30f, .85f, .82f), CREAM(.98f, .95f, .88f), CORAL(1, .42f, .32f);
 static float textW(const char *s, float size) {
     float w = 0;
@@ -76,7 +77,7 @@ static void mapQuad(float x0, float z0, float x1, float z1) {
     glVertex2f(-x1, z1);
     glVertex2f(-x0, z1);
 }
-static void mapWorld(float px) {
+static void portMap() {
     glColor3f(.66f, .62f, .50f);
     glBegin(GL_TRIANGLE_FAN);
     glVertex2f(-CITY / 2, CITY / 2);
@@ -106,13 +107,18 @@ static void mapWorld(float px) {
             mapQuad(b.x0, b.z0, b.x1, b.z1);
         }
     glEnd();
-    std::vector<V3> r = routeTo(V3(G.pl.x, 0, G.pl.z), G.goal.pos);
+}
+static void mapWorld(float range) {
+    if (cityOn)
+        cityDrawMap(G.pl.x, G.pl.z, range);
+    else
+        portMap();
+    std::vector<V3> r = routeTo(V3(G.pl.x, G.pl.y, G.pl.z), G.goal.pos);
     glLineWidth(5);
     col(AMBER);
     glBegin(GL_LINE_STRIP);
     for (size_t i = 0; i < r.size(); i++) glVertex2f(-r[i].x, r[i].z);
     glEnd();
-    (void)px;
 }
 static void mapDots(float s) {
     for (const Car &c : G.cars)
@@ -163,7 +169,7 @@ static void miniMap(float cx, float cy, float R) {
     glScalef(k, k, 1);
     glRotatef(-deg(G.camYaw), 0, 0, 1);
     glTranslatef(G.pl.x, -G.pl.z, 0);
-    mapWorld(0);
+    mapWorld(k > 0 ? R / k : 0);
     mapDots(1.2f);
     glPopMatrix();
     glDisable(GL_STENCIL_TEST);
@@ -182,7 +188,7 @@ static void meter(float x, float y, float w, float v, V3 c) {
     rect(x, y, w, 7, c * .3f, .8f);
     rect(x, y, w * clampf(v, 0, 1), 7, c, 1);
 }
-static void wrapText(float x, float y, float size, const std::string &s, float maxw, V3 c) {
+static void wrapText(float x, float y, float size, const std::string &s, float maxw, V3 c, int align = 1) {
     std::vector<std::string> lines(1);
     size_t i = 0;
     while (i < s.size()) {
@@ -196,7 +202,7 @@ static void wrapText(float x, float y, float size, const std::string &s, float m
         i = j + 1;
     }
     for (size_t k = 0; k < lines.size(); k++)
-        text(x, y + (lines.size() - 1 - k) * size * 1.55f, size, lines[k].c_str(), c, 1, 1);
+        text(x, y + (lines.size() - 1 - k) * size * 1.55f, size, lines[k].c_str(), c, 1, align);
 }
 static void controls(float x, float y, float s) {
     static const char *K[][2] = {{"W A S D", "Walk or drive"},
@@ -241,9 +247,19 @@ void drawHud(int w, int h, bool bigMap) {
         glVertex2f(W * .72f, H);
         glVertex2f(W * .72f, 0);
         glEnd();
-        text(70, H - 190, 78, "PORT", CREAM, 1, 0, .13f);
-        text(70, H - 290, 78, "CALDER", AMBER, 1, 0, .13f);
-        text(74, H - 330, 17, "An open city, a fast courier and a lot of bad parking", CREAM);
+        if (cityOn) {
+            text(70, H - 230, 96, "DHAKA", AMBER, 1, 0, .13f);
+            text(74, H - 278, 17, "Real streets, honking rickshaws and one silver Fielder", CREAM);
+            text(74, 40, 10, "Map data: OpenStreetMap contributors, Overture Maps Foundation. License ODbL", CREAM);
+        } else {
+            text(70, H - 190, 78, "PORT", CREAM, 1, 0, .13f);
+            text(70, H - 290, 78, "CALDER", AMBER, 1, 0, .13f);
+            text(74, H - 330, 17, "An open city, a fast courier and a lot of bad parking", CREAM);
+        }
+        if (maps.size() > 1) {
+            text(74, 236, 13, "Choose a map with the left and right arrows", CREAM);
+            text(74, 204, 21, ("<  " + maps[mapNow].title + "  >").c_str(), AMBER);
+        }
         if (std::fmod(G.time, 1.4f) < 1) text(74, 150, 24, "Press Enter to start", TEAL);
         std::string n;
         if (G.mission > 0) {
@@ -260,23 +276,46 @@ void drawHud(int w, int h, bool bigMap) {
         glPushMatrix();
         glTranslatef(W / 2, H / 2, 0);
         glScalef(k, k, 1);
-        glTranslatef(CITY / 2, -CITY / 2, 0);
-        mapWorld(0);
-        mapDots(1.8f);
-        arrow(-G.pl.x, G.pl.z, G.pl.yaw, 13);
+        float z = 1;
+        if (cityOn) {
+            z = 1.04f * std::max(mapZ1 - mapZ0, mapX1 - mapX0) / 800;
+            glScalef(1 / z, 1 / z, 1);
+            glTranslatef((mapX0 + mapX1) / 2, -(mapZ0 + mapZ1) / 2, 0);
+        } else
+            glTranslatef(CITY / 2, -CITY / 2, 0);
+        mapWorld(9999);
+        mapDots(1.8f * z);
+        arrow(-G.pl.x, G.pl.z, G.pl.yaw, 13 * z);
         glPopMatrix();
-        text(40, H - 70, 30, "PORT CALDER", CREAM);
-        disc(50, H - 110, 7, AMBER, 1);
-        text(68, H - 116, 14, "Current job", CREAM);
-        disc(50, H - 138, 7, TEAL, 1, 4);
-        text(68, H - 144, 14, "Respray garage", CREAM);
-        disc(50, H - 166, 7, V3(.6f, 1, .7f), 1, 4);
-        text(68, H - 172, 14, "Clinic", CREAM);
+        if (cityOn) {  // names of the main streets, once each
+            std::vector<int> best(streetNames.size(), -1);
+            for (size_t i = 0; i < roads.size(); i++) {
+                int n = roads[i].name;
+                if (n && roads[i].rank > 2 && (best[n] < 0 || roads[i].len > roads[best[n]].len)) best[n] = (int)i;
+            }
+            for (size_t n = 1; n < best.size(); n++)
+                if (best[n] >= 0) {
+                    V3 m = wayPoint(best[n] * 2, roads[best[n]].len / 2, 0);
+                    float sx = W / 2 + (-m.x + (mapX0 + mapX1) / 2) * k / z, sy = H / 2 + (m.z - (mapZ0 + mapZ1) / 2) * k / z,
+                          tw = textW(streetNames[n].c_str(), 10);
+                    rect(sx - tw / 2 - 4, sy - 4, tw + 8, 17, V3(.05f, .08f, .10f), .72f);
+                    text(sx, sy, 10, streetNames[n].c_str(), CREAM, 1, 1);
+                }
+            text(40, 66, 9, "Map data: OpenStreetMap contributors, Overture Maps Foundation", CREAM);
+        }
+        wrapText(40, H - 70, 26, maps[mapNow].title, 260, CREAM, 0);
+        disc(50, H - 150, 7, AMBER, 1);
+        text(68, H - 156, 14, "Current job", CREAM);
+        disc(50, H - 178, 7, TEAL, 1, 4);
+        text(68, H - 184, 14, "Respray garage", CREAM);
+        disc(50, H - 206, 7, V3(.6f, 1, .7f), 1, 4);
+        text(68, H - 212, 14, "Clinic", CREAM);
         text(40, 40, 14, "M closes the map", CREAM);
         glDisable(GL_LINE_SMOOTH);
         return;
     }
     miniMap(124, 136, 96);
+    if (*streetName()) text(28, 246, 14, streetName(), CREAM);
     meter(28, 20, 92, G.pl.health / 100, V3(.42f, .85f, .48f));
     meter(128, 20, 92, G.pl.energy / 100, TEAL);
     std::snprintf(b, sizeof b, "$%d", G.pl.cash);
@@ -356,7 +395,7 @@ void drawHud(int w, int h, bool bigMap) {
     if (G.mode == M_CAUGHT || G.mode == M_DOWN) {
         rect(0, 0, W, H, V3(.03f, .06f, .09f), clampf(G.modeTime / 3, 0, .92f));
         text(W / 2, H / 2, 44, G.mode == M_CAUGHT ? "PULLED OVER" : "OUT COLD", CORAL, 1, 1);
-        text(W / 2, H / 2 - 40, 16, G.mode == M_CAUGHT ? "The Harbor Patrol wants a word" : "Someone called the clinic",
+        text(W / 2, H / 2 - 40, 16, G.mode == M_CAUGHT ? cityOn ? "The traffic police want a word" : "The Harbor Patrol wants a word" : "Someone called the clinic",
              CREAM, 1, 1);
     }
     if (G.mode == M_PAUSE) {

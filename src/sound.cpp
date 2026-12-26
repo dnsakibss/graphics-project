@@ -7,6 +7,7 @@
 #include <pthread.h>
 #endif
 #include "sound.h"
+#include "gfx.h"
 static const int SR = 44100;
 static SoundScene goal, cur;
 static bool muted, running;
@@ -239,7 +240,7 @@ void soundRender(short *out, int frames) {
         masterGain += ((muted ? 0.f : goal.paused ? .12f : 1.f) - masterGain) * .0008f;
         float L = 0, R = 0;
         if (cur.rpm > .01f) {  // engine: firing pulses through a throttle-dependent filter
-            static const float BASE[7] = {34, 29, 40, 24, 26, 29, 33};
+            static const float BASE[C_TYPES] = {34, 29, 40, 24, 26, 29, 33, 31, 25, 32, 36, 30, 46, 0, 17};
             float hz = BASE[cur.engine] * (1 + cur.rpm * 3.6f);
             pEng += hz / SR;
             pSub += hz * .5f / SR;

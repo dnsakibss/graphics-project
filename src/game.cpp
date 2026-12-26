@@ -1,4 +1,5 @@
 #include "game.h"
+#include "city.h"
 #include "sound.h"
 Game G;
 Rng rng(20261);
@@ -47,6 +48,10 @@ static Look randomLook() {
     static const V3 HR[] = {V3(.12f, .09f, .08f), V3(.33f, .20f, .12f), V3(.72f, .55f, .30f), V3(.62f, .60f, .58f),
                             V3(.52f, .22f, .12f)};
     Look l = {SK[rng.i(5)], TP[rng.i(8)], LG[rng.i(4)], HR[rng.i(5)], false};
+    if (cityOn) {
+        l.skin = mix(V3(.42f, .28f, .19f), V3(.70f, .50f, .36f), rng.f());
+        l.hair = rng.f() < .1f ? V3(.55f, .54f, .52f) : V3(.07f, .05f, .05f);
+    }
     return l;
 }
 
@@ -55,7 +60,7 @@ static int spawnCar(int type, float x, float z, float yaw, Ai ai) {
     size_t i = 0;
     while (i < G.cars.size() && G.cars[i].active) i++;
     if (i == G.cars.size()) {
-        if (i >= 110) return -1;
+        if (i >= (cityOn ? 170u : 110u)) return -1;
         G.cars.push_back(Car());
     }
     Car c;
@@ -65,10 +70,27 @@ static int spawnCar(int type, float x, float z, float yaw, Ai ai) {
     c.z = z;
     c.yaw = yaw;
     c.ai = ai;
+    c.lane = rng.i(6);
+    c.y = cityOn ? cityHeight(x, z, 0) : 0;
     c.driver = randomLook();
     c.occupied = ai == AI_TRAFFIC || ai == AI_PATROL || ai == AI_VAN;
-    c.cruise = rng.range(10, 14);
-    c.paint = type == C_TAXI ? V3(.95f, .56f, .14f) : type == C_POLICE ? V3(.13f, .28f, .34f) : PAINTS[rng.i(9)];
+    c.cruise = type == C_RICKSHAW ? rng.range(3.5f, 5.5f) : type == C_CNG ? rng.range(8, 11) : rng.range(10, 14);
+    static const V3 REAL[] = {V3(.90f, .90f, .88f), V3(.92f, .92f, .91f), V3(.62f, .64f, .66f), V3(.72f, .74f, .76f), V3(.04f, .04f, .05f),
+                              V3(.20f, .21f, .23f), V3(.42f, .05f, .07f), V3(.08f, .14f, .32f), V3(.50f, .46f, .40f), V3(.30f, .34f, .38f)},
+                    BUS[] = {V3(.70f, .08f, .08f), V3(.08f, .28f, .52f), V3(.06f, .40f, .24f), V3(.86f, .46f, .06f), V3(.38f, .10f, .34f)},
+                    HOOD[] = {V3(.80f, .10f, .15f), V3(.10f, .35f, .70f), V3(.08f, .50f, .28f), V3(.92f, .66f, .08f), V3(.60f, .12f, .50f)};
+    c.paint = type == C_TAXI       ? V3(.95f, .72f, .08f)
+              : type == C_POLICE   ? V3(.06f, .16f, .38f)
+              : type == C_CNG      ? V3(.02f, .36f, .16f)
+              : type == C_BUS      ? BUS[rng.i(5)]
+              : type == C_RICKSHAW ? HOOD[rng.i(5)]
+              : type == C_SPORT    ? PAINTS[rng.i(9)]
+                                   : REAL[rng.i(10)];
+    static const char *const SERIES[] = {"KA", "KHA", "GA", "GHA", "CHA"};
+    char num[48];
+    std::snprintf(num, sizeof num, "Dhaka Metro %s,|%02d-%04d", type == C_CNG ? "THA" : type == C_BUS ? "BA" : SERIES[rng.i(5)],
+                  11 + rng.i(40), 1000 + rng.i(8999));
+    c.plate = num;
     G.cars[i] = c;
     return (int)i;
 }
@@ -89,7 +111,7 @@ static void carPhysics(Car &c, float dt) {
     }
     V3 f = fwdOf(c.yaw), r = rightOf(c.yaw);
     float vf = c.vx * f.x + c.vz * f.z, vl = c.vx * r.x + c.vz * r.z;
-    float gh = groundH(c.x, c.z);
+    float gh = groundH(c.x, c.z, c.y);
     bool ground = c.y <= gh + .06f;
     c.brakeLight = false;
     float th = dead ? 0 : c.throttle;
@@ -141,13 +163,13 @@ static void carPhysics(Car &c, float dt) {
     float ox = c.x, oz = c.z;
     c.x += c.vx * dt;
     c.z += c.vz * dt;
-    float ng = groundH(c.x, c.z);
+    float ng = groundH(c.x, c.z, c.y);
     if (ng > c.y + .9f) {
         c.x = ox;
         c.z = oz;
         c.vx *= -.3f;
         c.vz *= -.3f;
-        ng = groundH(c.x, c.z);
+        ng = groundH(c.x, c.z, c.y);
     }  // the side of a ramp is a wall
     c.vy -= 14 * dt;
     c.y += c.vy * dt;
@@ -162,8 +184,8 @@ static void carPhysics(Car &c, float dt) {
         c.y = ng;
         c.vy = ng > .02f && rise > 0 ? std::min(rise, 12.f) : 0;
     }
-    float hf = groundH(c.x + f.x * s.wheelZ, c.z + f.z * s.wheelZ),
-          hb = groundH(c.x - f.x * s.wheelZ, c.z - f.z * s.wheelZ);
+    float hf = groundH(c.x + f.x * s.wheelZ, c.z + f.z * s.wheelZ, c.y),
+          hb = groundH(c.x - f.x * s.wheelZ, c.z - f.z * s.wheelZ, c.y);
     float want =
         c.y > ng + .1f
             ? -std::atan2(c.vy, std::max(6.f, std::fabs(vf))) * .7f
@@ -219,7 +241,7 @@ static void carPairs() {
         if (!a.active) continue;
         for (size_t j = i + 1; j < G.cars.size(); j++) {
             Car &b = G.cars[j];
-            if (!b.active || std::fabs(a.x - b.x) > 6 || std::fabs(a.z - b.z) > 6 || std::fabs(a.y - b.y) > 1.6f)
+            if (!b.active || std::fabs(a.x - b.x) > 11 || std::fabs(a.z - b.z) > 11 || std::fabs(a.y - b.y) > 1.6f)
                 continue;
             const CarSpec &sa = SPEC[a.type], &sb = SPEC[b.type];
             for (int p = -1; p <= 1; p++)
@@ -273,6 +295,12 @@ static bool nodeOk(int i, int j) {
     return i >= 0 && j >= 0 && i <= N && j <= N;
 }
 static void snapToRoad(Car &c) {
+    if (cityOn) {
+        c.path[0] = nearWay(c.x, c.z, c.y, c.yaw);
+        c.ways = 1;
+        c.nd = -1;
+        return;
+    }
     float gx = clampf(std::floor(c.x / P + .5f), 0, N) * P, gz = clampf(std::floor(c.z / P + .5f), 0, N) * P;
     V3 f = fwdOf(c.yaw);
     bool alongZ = std::fabs(c.x - gx) < std::fabs(c.z - gz);
@@ -336,7 +364,111 @@ static void steerAt(Car &c, float x, float z, float speed) {
     c.throttle = e > 0 ? clampf(e * .5f, 0, 1) : (e < -1.2f ? clampf(e * .25f, -1, 0) : 0);
     if (speed < .3f && vf < 1) c.throttle = 0, c.hand = true;
 }
+// Where the lane lines of two streets meet.
+static V3 laneCorner(int d, int n, int lane) {
+    Way a = wayOf(d), b = wayOf(n);
+    V3 p = wayPoint(d, a.len, laneOffset(d, lane)), q = wayPoint(n, 0, laneOffset(n, lane));
+    float cr = a.dx * b.dz - a.dz * b.dx;
+    if (std::fabs(cr) < .3f) return a.dx * b.dx + a.dz * b.dz < 0 ? p : (p + q) * .5f;
+    float s = ((q.x - p.x) * b.dz - (q.z - p.z) * b.dx) / cr;
+    s = clampf(s, -a.len * .8f, 9);
+    return V3(p.x + a.dx * s, p.y, p.z + a.dz * s);
+}
+// True while the other side of the street is free to overtake on.
+static bool canPass(const Car &c, float out) {
+    V3 f = fwdOf(c.yaw), r = rightOf(c.yaw) * (float)cityHand;
+    for (const Car &o : G.cars) {
+        if (!o.active || &o == &c) continue;
+        float a = (o.x - c.x) * f.x + (o.z - c.z) * f.z, b = (o.x - c.x) * r.x + (o.z - c.z) * r.z;
+        bool against = o.vx * f.x + o.vz * f.z < -.5f;
+        if (a > -6 && a < (against ? 45 : 16) && std::fabs(b - out) < SPEC[o.type].halfW + SPEC[c.type].halfW + .1f && std::fabs(o.y - c.y) < 2) return false;
+    }
+    return true;
+}
+static void followStreets(Car &c, const V3 *target, float cruise, bool lawful) {
+    const RouteField *field = target ? &routeField(*target) : 0;
+    int big = c.type == C_BUS ? 3 : 1;
+    if (c.ways < 1) snapToRoad(c);
+    if (target && c.ways == 1) {  // just joined the street: head the shorter way
+        Way w = wayOf(c.path[0]);
+        const RoadNode &a = nodes[w.from];
+        float t = clampf((c.x - a.x) * w.dx + (c.z - a.z) * w.dz, 0, w.len);
+        bool turn = field->d[w.to] + (w.len - t) * (w.wrong ? 5 : 1) > field->d[w.from] + t * (w.e->oneway && !w.wrong ? 5 : 1) + 40;
+        if ((c.path[0] >> 1) == field->street) turn = (c.path[0] & 1 ? w.len - field->at : field->at) < t - 3;
+        if (turn) c.path[0] ^= 1;
+    }
+    float v = std::max(0.f, c.fwdSpeed()), rem = 0;
+    V3 X[8];
+    for (int guard = 0;; guard++) {
+        if (target) c.ways = std::min(c.ways, 2);  // the target moves, so only the next turn is fixed
+        float cover = 0;
+        for (int i = 1; i < c.ways; i++) cover += wayOf(c.path[i]).len;
+        while (c.ways < 8 && (c.ways < 2 || cover < 45)) {
+            c.path[c.ways] = nextWay(c.path[c.ways - 1], field, big, rng);
+            cover += wayOf(c.path[c.ways]).len;
+            c.ways++;
+        }
+        Way w = wayOf(c.path[0]), n = wayOf(c.path[1]);
+        X[0] = laneCorner(c.path[0], c.path[1], c.lane);
+        rem = (X[0].x - c.x) * w.dx + (X[0].z - c.z) * w.dz;
+        float along = w.dx * n.dx + w.dz * n.dz, early = along > .9f ? .5f : along > .3f ? 2 + v * .1f : 3.5f + v * .15f;
+        if (rem > early || guard > 6) break;
+        for (int i = 1; i < c.ways; i++) c.path[i - 1] = c.path[i];
+        c.ways--;
+    }
+    Way w = wayOf(c.path[0]);
+    float look = 5 + v * .42f, sp = cruise, dist = rem;
+    if (lawful) sp = std::min(sp, w.e->rank < 2 ? 6.5f : w.e->rank == 2 ? 9.f : 15.f);
+    V3 aim = X[0] - V3(w.dx, 0, w.dz) * (rem - look);
+    bool found = rem >= look;
+    float soFar = rem;
+    for (int i = 0; i + 1 < c.ways; i++) {
+        Way a = wayOf(c.path[i]), b = wayOf(c.path[i + 1]);
+        if (i) X[i] = laneCorner(c.path[i], c.path[i + 1], c.lane);
+        if (i && !found) {
+            float l = len(X[i] - X[i - 1]);
+            if (soFar + l >= look) {
+                aim = mix(X[i - 1], X[i], (look - soFar) / std::max(l, .01f));
+                found = true;
+            } else if (i + 2 == c.ways)
+                aim = X[i];
+            soFar += l;
+        }
+        if (i) dist += len(X[i] - X[i - 1]);
+        float co = clampf(a.dx * b.dx + a.dz * b.dz, -1, 1), half = std::tan(std::acos(co) / 2),
+              R = std::min(std::min(a.len, b.len) + 3, 12.f) / std::max(half, .02f),
+              vc = std::max(co < -.8f ? 3.f : 4.2f, std::sqrt((lawful ? 4.f : 9.f) * R));
+        sp = std::min(sp, std::sqrt(vc * vc + 2 * (lawful ? 4 : 7) * std::max(0.f, dist - 3)));
+        if (lawful) {
+            int L = citySignal(c.path[i], G.time);
+            float stop = dist - nodes[a.to].clear - 5.5f - SPEC[c.type].halfL;
+            if (L > 0 && stop > -2 && !(L == 1 && stop < v * v / 12))
+                sp = std::min(sp, stop < .6f ? 0 : std::sqrt(2 * 4.5f * stop) * .85f);
+        }
+        if (dist > 60) break;
+    }
+    if (!found && c.ways == 2) aim = X[0] + V3(wayOf(c.path[1]).dx, 0, wayOf(c.path[1]).dz) * (look - rem);
+    if (c.pass > .05f) {
+        float out = std::min(c.pass, w.half - SPEC[c.type].halfW - .4f + laneOffset(c.path[0], c.lane) * cityHand);
+        aim = aim + V3(-w.dz, 0, w.dx) * (out * cityHand);
+    }
+    steerAt(c, aim.x, aim.z, sp);
+}
+// Pull out round rickshaws and stopped cars when the other side is clear.
+static void overtake(Car &c, float gap, float ahead, float dt) {
+    if (!cityOn) return;
+    Way w = wayOf(c.path[0]);
+    float want = w.half > 4 ? 2.8f : 2.2f;
+    c.passT -= dt;
+    if (c.type != C_RICKSHAW && c.type != C_BUS && gap < 11 && ahead < c.cruise * .6f && ahead > -.5f && w.half > 2.9f && canPass(c, want)) c.passT = 2.2f;
+    bool go = c.passT > 0 && canPass(c, std::max(.2f, want - c.pass));
+    c.pass += clampf((go ? want : 0) - c.pass, -2.2f * dt, 2.6f * dt);
+}
 static void followRoad(Car &c, const V3 *target, float cruise, bool lawful) {
+    if (cityOn) {
+        followStreets(c, target, cruise, lawful);
+        return;
+    }
     if (c.nd < 0) chooseTurn(c, target);
     V3 f((float)DX[c.d], 0, (float)DZ[c.d]), rt = rightOf(c.d * PI / 2);
     float along = (c.ni * P - c.x) * f.x + (c.nj * P - c.z) * f.z;  // distance to the junction centre
@@ -418,12 +550,14 @@ static float gapAhead(const Car &c, int self, float &other) {
             bool side = std::fabs(facing) < .6f;
             V3 of = fwdOf(o.yaw);
             float ba = (c.x - o.x) * of.x + (c.z - o.z) * of.z, bb = std::fabs((c.x - o.x) * of.z - (c.z - o.z) * of.x);
-            if (facing < -.5f && std::fabs((o.x - c.x) * r.x + (o.z - c.z) * r.z) > 1.6f) continue;
+            if (facing < -.5f && std::fabs((o.x - c.x) * r.x + (o.z - c.z) * r.z) > (cityOn ? 1.35f : 1.6f)) continue;
             if (o.occupied && o.ai != AI_PLAYER && self < (int)i && facing < .6f && ba > 0 && bb < 2.2f) continue;
-            test(o.x, o.z, side ? 1.f : 2.3f, side ? 1.9f : .85f, o.vx, o.vz);
+            if (std::fabs(o.y - c.y) > 2.5f) continue;  // on the flyover above
+            const CarSpec &q = SPEC[o.type];
+            test(o.x, o.z, side ? 1.f : q.halfL, side ? q.halfL * .83f : q.halfW * .92f, o.vx, o.vz);
         }
     for (const Ped &p : G.peds)
-        if (p.active) test(p.x, p.z, .4f, .5f, 0, 0);
+        if (p.active) test(p.x, p.z, .4f, cityOn ? .1f : .5f, 0, 0);
     if (G.pl.car < 0) test(G.pl.x, G.pl.z, .4f, .6f, 0, 0);
     return best;
 }
@@ -442,7 +576,7 @@ static void think(int i, float dt) {
     }
     if (c.stall > 0) return;
     float pd = dist2d(c.x, c.z, G.pl.x, G.pl.z);
-    if (c.ai == AI_PATROL && G.heat > 0) {
+    if (c.ai == AI_PATROL && G.heat > (cityOn ? .75f : 0)) {  // crowded streets forgive one bump
         if (unstick(c, dt)) return;
         float pvx = 0, pvz = 0;
         if (G.pl.car >= 0) {
@@ -450,7 +584,7 @@ static void think(int i, float dt) {
             pvz = G.cars[G.pl.car].vz;
         }
         bool sight = pd < 60 && !sightBlocked(c.x, c.z, G.pl.x, G.pl.z);
-        float top = 17 + G.heat * 2.2f;
+        float top = cityOn ? 13 + G.heat * 1.7f : 17 + G.heat * 2.2f;
         if (sight) {
             float lead = clampf(pd / 25, 0, 1.2f), ps = std::sqrt(pvx * pvx + pvz * pvz),
                   want = pd < 9    ? std::max(G.pl.car < 0 || ps < 3 ? 0.f : 7.f, ps + 1)
@@ -467,8 +601,14 @@ static void think(int i, float dt) {
     }
     if (c.nd == -2) snapToRoad(c);
     if (unstick(c, dt)) return;
-    followRoad(c, 0, c.ai == AI_VAN ? 15 : c.cruise, c.ai != AI_VAN);
+    if (cityOn && c.ai == AI_VAN && pd > 140) {  // the van waits until somebody comes close
+        c.throttle = 0;
+        c.hand = true;
+        return;
+    }
+    followRoad(c, 0, c.ai == AI_VAN ? (cityOn ? 8.5f : 15) : c.cruise, c.ai != AI_VAN);
     float ov, g = gapAhead(c, i, ov), v = c.fwdSpeed();
+    overtake(c, g, ov, dt);
     if (c.honk > 0) {
         c.honk -= dt;
         g += 5;
@@ -502,7 +642,34 @@ static V3 corner(int bx, int bz, int c) {
     float o = 10.6f;
     return V3(bx * P + ((c == 1 || c == 2) ? P - o : o), 0, bz * P + (c > 1 ? P - o : o));
 }
+// In a real city a walker keeps to one side of a street: bx is the directed street, nc the side.
+static V3 walkEnd(const Ped &p) {
+    Way w = wayOf(p.bx);
+    float o = w.half + (w.e->rank > 1 ? 1.0f : .15f);
+    return wayPoint(p.bx, std::max(w.len - (w.len > 12 ? 2.f : 0), w.len * .6f), p.nc * o);
+}
+static void walkOn(Ped &p) {
+    Way w = wayOf(p.bx);
+    int best = p.bx ^ 1;
+    float score = rng.f() < .06f ? 1.f : -1;
+    for (int o : nodes[w.to].out) {
+        if ((o >> 1) == (p.bx >> 1) || wayOf(o).e->deck) continue;
+        float k = rng.f() + .4f * (wayOf(o).dx * w.dx + wayOf(o).dz * w.dz);
+        if (k > score) {
+            score = k;
+            best = o;
+        }
+    }
+    p.bx = best;
+    Way n = wayOf(best);
+    V3 a = wayPoint(best, 0, n.half), b = wayPoint(best, 0, -n.half);
+    p.nc = dist2d(a.x, a.z, p.x, p.z) < dist2d(b.x, b.z, p.x, p.z) ? 1 : -1;
+}
 static void pedNext(Ped &p) {
+    if (cityOn) {
+        walkOn(p);
+        return;
+    }
     p.bx = p.nbx;
     p.bz = p.nbz;
     p.c = p.nc;
@@ -561,7 +728,16 @@ static void updatePeds(float dt) {
             int i = (int)std::floor(a.x / P + .5f), j = (int)std::floor(a.z / P + .5f);
             if (lightFor(i, j, d, G.time) == 0) p.state = PED_WALK;
         } else if (p.state == PED_WALK) {
-            V3 t = corner(p.nbx, p.nbz, p.nc);
+            V3 t = cityOn ? walkEnd(p) : corner(p.nbx, p.nbz, p.nc);
+            if (cityOn) {
+                if (pushOut(p.x, p.z, .3f, .5f, 0)) p.timer += dt;  // squeezed by a wall: try another way
+                if (p.timer > 1.5f) {
+                    p.timer = 0;
+                    p.bx ^= 1;
+                    p.nc = -p.nc;
+                    t = walkEnd(p);
+                }
+            }
             float a = std::atan2(t.x - p.x, t.z - p.z);
             p.yaw += wrapPi(a - p.yaw) * std::min(1.f, 6 * dt);
             sp = p.pace;
@@ -571,6 +747,13 @@ static void updatePeds(float dt) {
             p.timer -= dt;
             if (p.timer <= 0) {
                 p.state = PED_WALK;
+                if (cityOn) {
+                    int e = nearRoad(p.x, p.z, 0, 0, 0, 1, true);
+                    p.timer = 0;
+                    p.bx = std::max(0, e) * 2 + rng.i(2);
+                    p.nc = rng.f() < .5f ? 1 : -1;
+                    continue;
+                }
                 p.nbx = (int)clampf(std::floor(p.x / P), 0, N - 1);
                 p.nbz = (int)clampf(std::floor(p.z / P), 0, N - 1);
                 float b = 1e9f;
@@ -628,7 +811,7 @@ static void updatePeds(float dt) {
                         c.vx *= .94f;
                         c.vz *= .94f;
                         if (c.ai == AI_PLAYER) {
-                            addHeat(.6f);
+                            addHeat(cityOn ? .4f : .6f);
                             scare(p.x, p.z, 25);
                         }
                     } else if (v <= 3) {
@@ -650,6 +833,75 @@ static bool onScreen(float x, float z) {
     V3 f = fwdOf(G.camYaw);
     float dx = x - G.pl.x, dz = z - G.pl.z;
     return dx * f.x + dz * f.z > dist2d(0, 0, dx, dz) * .4f && !sightBlocked(G.pl.x, G.pl.z, x, z);
+}
+static void cityTraffic(int traffic, bool cop) {
+    const Player &pl = G.pl;
+    if (traffic >= 44 && !cop) return;
+    for (int t = 0; t < 10; t++) {
+        float a = rng.f() * 2 * PI, r = rng.range(cop ? 90.f : G.time < 1 ? 25.f : 60.f, 200), at = 0;
+        int e = nearRoad(pl.x + std::sin(a) * r, pl.z + std::cos(a) * r, rng.f() < .2f ? 6.6f : 0, &at);
+        if (e < 0) continue;
+        const RoadEdge &q = roads[e];
+        if (!nodes[q.a].core || !nodes[q.b].core || q.half < 2.9f || rng.f() > (q.rank < 2 ? .3f : q.rank == 2 ? .6f : 1))
+            continue;
+        int d = e * 2 + (q.oneway ? 0 : rng.i(2)), lane = rng.i(6);
+        V3 p = wayPoint(d, d & 1 ? q.len - at : at, laneOffset(d, lane));
+        float dd = dist2d(p.x, p.z, pl.x, pl.z);
+        static const int BIG[] = {C_COMPACT, C_SEDAN, C_SEDAN, C_WAGON, C_WAGON, C_SUV, C_CROSS, C_CIVIC, C_LUXURY, C_VAN,
+                                  C_VAN,     C_CNG,   C_CNG,   C_CNG,   C_BUS,   C_BUS, C_PICKUP, C_TAXI, C_RICKSHAW, C_SPORT};
+        static const int SMALL[] = {C_RICKSHAW, C_RICKSHAW, C_RICKSHAW, C_RICKSHAW, C_CNG, C_CNG, C_COMPACT, C_SEDAN,
+                                    C_WAGON,    C_CROSS,    C_VAN,      C_CIVIC};
+        int type = cop ? C_POLICE : q.rank > 2 ? BIG[rng.i(20)] : SMALL[rng.i(12)];
+        if (dd < (cop ? 90 : G.time < 1 ? 18 : 60) || dd > 210 || !roadClear(p.x, p.z, type == C_BUS ? 13.f : 9.f) ||
+            (dd < 150 && G.time > 1 && onScreen(p.x, p.z)))
+            continue;
+        Way w = wayOf(d);
+        int k = spawnCar(type, p.x, p.z, std::atan2(w.dx, w.dz), cop ? AI_PATROL : AI_TRAFFIC);
+        if (k >= 0) {
+            Car &c = G.cars[k];
+            c.y = p.y;
+            c.lane = type == C_RICKSHAW || type == C_BUS ? (q.oneway ? 5 : 0) : lane;
+            c.path[0] = d;
+            c.ways = 1;
+            c.vx = w.dx * c.cruise * .6f;
+            c.vz = w.dz * c.cruise * .6f;
+        }
+        return;
+    }
+}
+static void cityWalkers() {
+    const Player &pl = G.pl;
+    int n = 0;
+    for (const Ped &p : G.peds) n += p.active;
+    for (int t = 0; t < 6 && n < 64; t++) {
+        float a = rng.f() * 2 * PI, r = rng.range(G.time < 1 ? 6.f : 30.f, 125), at = 0;
+        int e = nearRoad(pl.x + std::sin(a) * r, pl.z + std::cos(a) * r, 0, &at, 0, 1, true);
+        if (e < 0 || roads[e].deck) continue;
+        Ped p;
+        p.nc = rng.f() < .5f ? 1 : -1;
+        p.bx = e * 2;
+        V3 q = wayPoint(e * 2, at, p.nc * (roads[e].half + (roads[e].rank > 1 ? 1.f : .15f)));
+        float d = dist2d(q.x, q.z, pl.x, pl.z);
+        if (d < (G.time < 1 ? 5 : 28) || d > 135 || insideBuilding(q.x, 1, q.z) || (G.time > 1 && d < 90 && onScreen(q.x, q.z)))
+            continue;
+        if (rng.f() < .5f) {
+            p.bx ^= 1;
+            p.nc = -p.nc;
+        }
+        p.active = true;
+        p.look = randomLook();
+        p.x = q.x;
+        p.z = q.z;
+        p.pace = rng.range(1.0f, 1.7f);
+        p.phase = rng.f() * 6;
+        size_t k = 0;
+        while (k < G.peds.size() && G.peds[k].active) k++;
+        if (k == G.peds.size())
+            G.peds.push_back(p);
+        else
+            G.peds[k] = p;
+        return;
+    }
 }
 static void populate() {
     const Player &pl = G.pl;
@@ -673,7 +925,11 @@ static void populate() {
     }
     int want = G.heat < .5f ? 1 : (int)std::ceil(G.heat) + (G.heat > 4 ? 1 : 0);
     bool cop = patrol < want;
-    if (traffic < 24 || cop)
+    if (cityOn) {
+        cityTraffic(traffic, cop);
+        cityWalkers();
+    }
+    if ((traffic < 24 || cop) && !cityOn)
         for (int t = 0; t < 8; t++) {
             int i = rng.i(N + 1), j = rng.i(N + 1), d = rng.i(4);
             if (!nodeOk(i - DX[d], j - DZ[d])) continue;
@@ -705,7 +961,7 @@ static void populate() {
             }
         }
     for (const Ped &p : G.peds) walkers += p.active;
-    if (walkers < 46)
+    if (walkers < 46 && !cityOn)
         for (int t = 0; t < 6; t++) {
             int bx = rng.i(N), bz = rng.i(N), c = rng.i(4);
             V3 a = corner(bx, bz, c), b = corner(bx, bz, (c + 1) % 4), q = mix(a, b, rng.f());
@@ -739,7 +995,8 @@ enum StepType { S_GOTO, S_TAKE, S_BRING, S_LOSE, S_VAN, S_END };
 struct Step {
     StepType type;
     float x, z;
-    const char *text, *who, *line;
+    std::string text;
+    const char *who, *line;
     float time;
     float heat;
 };  // time > 0 starts a clock, -1 keeps it running, 0 clears it
@@ -749,8 +1006,100 @@ struct Mission {
     std::vector<Step> steps;
 };
 static std::vector<Mission> MISSIONS;
+// The same five kinds of job on real streets. Names and people are invented.
+static void writeCityMissions() {
+    auto metres = [](V3 a, V3 b) {
+        std::vector<V3> r = cityRoute(a, b);
+        float l = 0;
+        for (size_t i = 0; i + 1 < r.size(); i++) l += dist2d(r[i].x, r[i].z, r[i + 1].x, r[i + 1].z);
+        return l;
+    };
+    // closest places first, so early jobs are short; 0 depot, 2 lake and 9 traffic police are fixed
+    std::vector<std::pair<float, int>> order;
+    static const char *const KEYS[] = {"SATMASJID", "TOWNHALL", "ASADGATE", "MANIKMIA", "RINGROAD", "BOSILA", "RAYERBAZAR"};
+    for (int i = 0; i < 7; i++) order.push_back(std::make_pair(metres(DEPOT, cityPlace(KEYS[i])), i));
+    std::sort(order.begin(), order.end());
+    std::vector<V3> at(10, DEPOT);
+    static const int SLOT[] = {1, 3, 4, 5, 6, 7, 8};
+    for (int i = 0; i < 7; i++) at[SLOT[i]] = cityPlace(KEYS[order[i].second]);
+    at[2] = cityPlace("LAKE");
+    at[9] = STATION;
+    auto on = [&](const char *a, int i, const char *b) {
+        std::string n = streetAt(at[i].x, at[i].z, 0);
+        return a + (n.empty() ? std::string("the marked street") : n) + b;
+    };
+    auto secs = [&](int a, int b, float speed, float extra) { return std::floor(metres(at[a], at[b]) / speed + extra); };
+    Mission m;
+    m.name = "First Shift";
+    m.pay = 250;
+    m.steps = {{S_GOTO, at[1].x, at[1].z, on("Collect the parcel on ", 1, ""), "Mitu",
+                "Rafi, take the Fielder. The parcel is waiting, and mind the rickshaws.", 0, 0},
+               {S_GOTO, at[3].x, at[3].z, on("Deliver the sweets to ", 3, ""), "Mitu",
+                "Two kilos of roshmalai for a wedding. If you spill it, you explain it to the bride.", secs(1, 3, 6, 40), 0},
+               {S_GOTO, DEPOT.x, DEPOT.z, "Return to the depot", "Mitu", "They loved it. Come back for tea.", 0, 0}};
+    MISSIONS.push_back(m);
+    m.name = "Borrowed Wheels";
+    m.pay = 600;
+    m.steps = {{S_TAKE, at[2].x, at[2].z, "Take the orange Supra by the lake", "Mitu",
+                "A client lost his keys at the lake. He pays well and asks us not to ask.", 0, 0},
+               {S_LOSE, GARAGE.x, GARAGE.z, "Lose the patrol", "Rafi", "Apa, his story has a siren in it.", 0, 2},
+               {S_BRING, at[6].x, at[6].z, on("Bring the Supra to ", 6, ""), "Mitu",
+                "Good driving. Now leave it where he can find it, without a scratch.", 0, 0}};
+    MISSIONS.push_back(m);
+    m.name = "Friday Morning";
+    m.pay = 900;
+    int GATES[8], from = 0;
+    bool used[10] = {true, false, false, false, false, false, false, false, false, true};
+    for (int &g : GATES) {  // always on to the nearest gate that is left
+        float best = 1e9f;
+        g = 1;
+        for (int k = 1; k < 9; k++) {
+            float d = used[k] ? 1e9f : metres(at[from], at[k]);
+            if (d < best) {
+                best = d;
+                g = k;
+            }
+        }
+        used[g] = true;
+        from = g;
+    }
+    m.steps.clear();
+    for (int i = 0; i < 8; i++) {
+        char t[40];
+        std::snprintf(t, sizeof t, i == 7 ? "Final gate" : "Gate %d of 8", i + 1);
+        Step s = {S_GOTO, at[GATES[i]].x, at[GATES[i]].z, t, i == 0 || i == 7 ? "Babu" : "",
+                  i == 0   ? "Empty roads only happen once a week. Eight gates. Loser buys the paratha."
+                  : i == 7 ? "Last one. I can smell the tea already."
+                           : "",
+                  secs(i ? GATES[i - 1] : 0, GATES[i], 5.5f, i ? 22 : 35), 0};
+        m.steps.push_back(s);
+    }
+    MISSIONS.push_back(m);
+    m.name = "The White HiAce";
+    m.pay = 1200;
+    m.steps = {{S_VAN, at[4].x, at[4].z, "Zap the white van until it stalls, then pull up beside it", "Mitu",
+                "Someone in a white HiAce keeps taking our parcels. Use the stunner, not your bumper.", 0, 0},
+               {S_GOTO, at[9].x, at[9].z, "Drop the parcels outside the traffic police box", "Rafi",
+                "Nine parcels and one very angry parrot.", 0, 1},
+               {S_LOSE, GARAGE.x, GARAGE.z, "Lose the patrol", "Mitu",
+                "They think you stole them. Shake them off and I will make the call.", 0, 0}};
+    MISSIONS.push_back(m);
+    m.name = "Load Shedding";
+    m.pay = 3000;
+    m.steps = {{S_GOTO, at[5].x, at[5].z, on("Pick up the ledger on ", 5, ""), "Mitu",
+                "This one is personal. The ledger shows who has been squeezing every shop on our street.", 0, 0},
+               {S_GOTO, at[7].x, at[7].z, on("Get the ledger to ", 7, ""), "Babu",
+                "Half the city is looking for you. I am at the meeting point with the engine running.", secs(5, 7, 6.5f, 60), 4},
+               {S_LOSE, GARAGE.x, GARAGE.z, "Lose the patrol", "Babu", "Got it. Every newspaper will have this by dawn. Now vanish.", 0, 0},
+               {S_GOTO, DEPOT.x, DEPOT.z, "Go home to the depot", "Mitu", "Front page, every one of them. Tea is on me.", 0, 0}};
+    MISSIONS.push_back(m);
+}
 static void writeMissions() {
     MISSIONS.clear();
+    if (cityOn) {
+        writeCityMissions();
+        return;
+    }
     Mission m;
     m.name = "First Shift";
     m.pay = 250;
@@ -764,10 +1113,10 @@ static void writeMissions() {
     m.name = "Borrowed Wheels";
     m.pay = 600;
     m.steps = {
-        {S_TAKE, 73.2f, 120, "Take the orange Kestrel GT", "Odessa",
+        {S_TAKE, 73.2f, 120, "Take the orange Supra", "Odessa",
          "A client locked himself out of his own car. That's his story, and he pays well.", 0, 0},
         {S_LOSE, GARAGE.x, GARAGE.z, "Lose the patrol", "Juno", "Odessa, the owner's story has a siren in it.", 0, 2},
-        {S_BRING, 566.8f, 600, "Bring the Kestrel to the docks", "Odessa",
+        {S_BRING, 566.8f, 600, "Bring the Supra to the docks", "Odessa",
          "Nicely shaken off. Leave it by the docks, and try not to scratch it.", 0, 0}};
     MISSIONS.push_back(m);
     m.name = "Morning Tide";
@@ -815,8 +1164,14 @@ static void banner(const std::string &t, const std::string &s, bool good) {
     G.banner = 4.5f;
     G.bannerGood = good;
 }
+static std::string saveFile() {  // every map keeps its own progress
+    return mapNow >= 0 && !maps[mapNow].file.empty() ? "portcalder-" + maps[mapNow].file + ".sav" : "portcalder.sav";
+}
+void eraseSave() {
+    std::remove(saveFile().c_str());
+}
 static void save() {
-    FILE *f = std::fopen("portcalder.sav", "w");
+    FILE *f = std::fopen(saveFile().c_str(), "w");
     if (f) {
         std::fprintf(f, "%d %d\n", G.mission, G.pl.cash);
         std::fclose(f);
@@ -832,12 +1187,14 @@ static void dropMissionCar() {
 }
 static bool gig;
 static V3 gigTo;
+static std::string depotName() {
+    return cityOn ? "Shapla Courier" : "Lantern Couriers";
+}
 static void depotGoal() {
     G.goal.on = true;
     G.goal.pos = DEPOT;
     G.goal.targetCar = -1;
-    G.goal.text = G.mission < missionCount() ? "Visit Lantern Couriers for the next job"
-                                             : "Visit Lantern Couriers for a courier run";
+    G.goal.text = "Visit " + depotName() + (G.mission < missionCount() ? " for the next job" : " for a courier run");
 }
 static void enterStep() {
     if (gig) {
@@ -869,7 +1226,14 @@ static void enterStep() {
         G.goal.targetCar = k;
     }
     if (s.type == S_VAN) {
-        int k = spawnCar(C_VAN, 4 * P - LANE * 0 + 40, 4 * P + 2 * P + LANE, PI / 2, AI_VAN);
+        V3 at(4 * P + 40, 0, 6 * P + LANE);
+        float yaw = PI / 2;
+        if (cityOn) {
+            int d = nearWay(s.x, s.z, 0, G.pl.yaw);
+            at = V3(s.x, 0, s.z);
+            yaw = std::atan2(wayOf(d).dx, wayOf(d).dz);
+        }
+        int k = spawnCar(C_VAN, at.x, at.z, yaw, AI_VAN);
         if (k >= 0) {
             Car &c = G.cars[k];
             c.paint = V3(.95f, .95f, .93f);
@@ -921,7 +1285,7 @@ static void updateMission(float dt) {
         }
         if (dist2d(px, pz, DEPOT.x, DEPOT.z) < 5 && v < 3 && G.banner <= 0) {
             if (G.mission < missionCount()) {
-                banner(MISSIONS[G.mission].name, "New job from Lantern Couriers", true);
+                banner(MISSIONS[G.mission].name, "New job from " + depotName(), true);
                 G.banner = 3;
                 gig = false;
                 G.step = 0;
@@ -929,17 +1293,23 @@ static void updateMission(float dt) {
             } else {
                 gig = true;
                 float d;
-                do {
+                if (cityOn)
+                    do {
+                        int e = nearRoad(rng.range(mapX0, mapX1), rng.range(mapZ0, mapZ1), 0, 0, 0, 2, true);
+                        gigTo = e < 0 ? DEPOT : wayPoint(e * 2, roads[e].len / 2, (roads[e].half - 1.3f) * cityHand);
+                        d = std::fabs(gigTo.x - px) + std::fabs(gigTo.z - pz);
+                    } while (d < 400 || d > 2600 || !nodes[roads[nearRoad(gigTo.x, gigTo.z, 0)].a].core);
+                else do {
                     int i = rng.i(N + 1), j = rng.i(N);
                     gigTo = V3(i * P + (i ? -LANE : LANE), 0, j * P + 40);
                     d = std::fabs(gigTo.x - px) + std::fabs(gigTo.z - pz);
                 } while (d < 200);
-                G.missionTimer = 18 + d / 11;
+                G.missionTimer = cityOn ? 40 + d / 6 : 18 + d / 11;
                 G.gigPay = (int)(d * .6f) / 10 * 10;
                 G.step = 0;
                 G.goal.targetCar = -1;
                 enterStep();
-                say("Odessa", "Hot parcel, cold clock. Off you go.");
+                say(cityOn ? "Mitu" : "Odessa", "Hot parcel, cold clock. Off you go.");
             }
         }
         return;
@@ -959,7 +1329,7 @@ static void updateMission(float dt) {
     Car *mc = G.missionCar >= 0 ? &G.cars[G.missionCar] : 0;
     float gd = dist2d(px, pz, s.x, s.z);
     if (mc && mc->health <= 0 && G.mission == 1) {
-        failMission("The Kestrel was wrecked");
+        failMission("The Supra was wrecked");
         return;
     }
     switch (s.type) {
@@ -977,7 +1347,7 @@ static void updateMission(float dt) {
         case S_BRING:
             if (G.pl.car != G.missionCar) {
                 G.goal.pos = V3(mc->x, 0, mc->z);
-                G.goal.text = "Get back in the Kestrel";
+                G.goal.text = "Get back in the Supra";
             } else {
                 G.goal.pos = V3(s.x, 0, s.z);
                 G.goal.text = s.text;
@@ -996,7 +1366,7 @@ static void updateMission(float dt) {
         case S_VAN:
             if (!mc) break;
             G.goal.pos = V3(mc->x, 0, mc->z);
-            G.goal.text = mc->stall > 0 || mc->health <= 0 ? "Pull up beside the stalled van" : s.text;
+            G.goal.text = mc->stall > 0 || mc->health <= 0 ? std::string("Pull up beside the stalled van") : s.text;
             if ((mc->stall > 0 || mc->health <= 0) && dist2d(px, pz, mc->x, mc->z) < 8) nextStep();
             break;
         case S_END:
@@ -1147,7 +1517,7 @@ static void respawn(V3 at, const char *why) {
     if (p.car >= 0) leaveCar();
     failMission(why);
     p.x = at.x;
-    p.z = at.z + (at.z < 200 ? -3.6f : 3.6f);
+    p.z = at.z + (cityOn ? 0 : at.z < 200 ? -3.6f : 3.6f);
     p.y = 0;
     p.vy = 0;
     p.health = 100;
@@ -1206,25 +1576,32 @@ static void updatePlayer(const Input &in, float dt) {
                 G.prompt = p.cash >= 100 ? "Stop here to respray and repair for $100" : "A respray costs $100";
             }
         }
-        if (isWater(c.x, c.z)) {
+        if (c.y < 1 && isWater(c.x, c.z)) {
             for (int i = 0; i < 20; i++)
                 puff(V3(c.x, .3f, c.z), V3(rng.range(-3, 3), rng.range(3, 7), rng.range(-3, 3)), 1, .5f, 1.5f,
                      V3(.85f, .95f, 1));
-            if (G.missionCar == p.car && G.mission == 1 && G.step >= 0) failMission("The Kestrel went for a swim");
+            if (G.missionCar == p.car && G.mission == 1 && G.step >= 0) failMission("The Supra went for a swim");
             c.active = false;
             for (Spot &s : spots)
                 if (s.car == p.car) s.car = -1;
             p.car = -1;
             float a = std::atan2(CITY / 2 - p.x, CITY / 2 - p.z);
-            for (int i = 0; i < 40 && isWater(p.x, p.z); i++) {
+            for (int i = 0; i < 40 && !cityOn && isWater(p.x, p.z); i++) {
                 p.x += std::sin(a) * 2;
                 p.z += std::cos(a) * 2;
             }
             p.x += std::sin(a) * 6;
             p.z += std::cos(a) * 6;
+            if (cityOn) {
+                float t = 0;
+                int e = nearRoad(c.x, c.z, 0, &t, 0, 1, true);
+                V3 q = e < 0 ? DEPOT : wayPoint(e * 2, t, 0);
+                p.x = q.x;
+                p.z = q.z;
+            }
             hurt(20);
             soundPlay(S_SPLASH);
-            notify("The sea keeps the car");
+            notify(cityOn ? "The lake keeps the car" : "The sea keeps the car");
         }
         return;
     }
@@ -1238,11 +1615,11 @@ static void updatePlayer(const Input &in, float dt) {
         p.x += mv.x * sp * dt;
         p.z += mv.z * sp * dt;
     }
-    float gh = groundH(p.x, p.z);
+    float gh = groundH(p.x, p.z, p.y);
     if (gh > p.y + .7f) {
         p.x -= mv.x * sp * dt;
         p.z -= mv.z * sp * dt;
-        gh = groundH(p.x, p.z);
+        gh = groundH(p.x, p.z, p.y);
     }
     if (in.jump && !prevIn.jump && p.y <= gh + .05f) p.vy = 5.2f;
     p.vy -= 14 * dt;
@@ -1256,7 +1633,7 @@ static void updatePlayer(const Input &in, float dt) {
     p.phase = std::fmod(p.phase + (sp > 0 ? 4.2f + sp * 1.25f : 0) * dt, 2 * PI);
     if (sp > 0 && p.y <= gh + .05f && before * std::sin(p.phase) < 0) soundPlay(S_STEP, in.sprint ? .55f : .32f);
     pushOut(p.x, p.z, .38f, p.y + .3f, 0);
-    if (isWater(p.x, p.z)) {
+    if (p.y < 1 && isWater(p.x, p.z)) {
         p.x -= mv.x * sp * dt * 1.05f;
         p.z -= mv.z * sp * dt * 1.05f;
     }
@@ -1314,8 +1691,8 @@ static void updateHeat(float dt) {
         }
     }
     float v = G.pl.car >= 0 ? G.cars[G.pl.car].speed() : 0;
-    if (nearest < 7 && v < 2)
-        G.capture += dt / (G.pl.car >= 0 ? 4.f : 3.f);
+    if (nearest < 7 && v < 2 && G.heat > (cityOn ? .75f : 0))
+        G.capture += dt / ((G.pl.car >= 0 ? 4.f : 3.f) + (cityOn ? 2 : 0));
     else
         G.capture = std::max(0.f, G.capture - dt);
     if (G.capture >= 1) {
@@ -1332,7 +1709,7 @@ void newGame() {
     G.pl.look = {V3(.72f, .50f, .36f), V3(.10f, .50f, .54f), V3(.20f, .21f, .27f), V3(.14f, .09f, .10f), true};
     for (Spot &s : spots) s.car = -1;
     for (Prop &l : lamps) l.fall = 0;
-    FILE *f = std::fopen("portcalder.sav", "r");
+    FILE *f = std::fopen(saveFile().c_str(), "r");
     if (f) {
         int m, c;
         if (std::fscanf(f, "%d %d", &m, &c) == 2) {
@@ -1341,7 +1718,18 @@ void newGame() {
         }
         std::fclose(f);
     }
-    for (int i = 0; i < 90; i++) populate();
+    if (cityOn) {
+        int d = nearWay(DEPOT.x, DEPOT.z, 0, 0);
+        Way w = wayOf(d);
+        G.pl.x = DEPOT.x - w.dx * 5;
+        G.pl.z = DEPOT.z - w.dz * 5;
+        G.pl.yaw = G.camYaw = std::atan2(w.dx, w.dz);
+        int k = spawnCar(C_WAGON, DEPOT.x + w.dx * 5, DEPOT.z + w.dz * 5, G.pl.yaw, AI_PARKED);  // the player's own car
+        G.cars[k].paint = V3(.60f, .62f, .64f);
+        G.cars[k].plate = "Dhaka Metro GA,|26-6327";
+        G.cars[k].keep = true;
+    }
+    for (int i = 0; i < (cityOn ? 160 : 90); i++) populate();
     depotGoal();
 }
 void startPlay() {
@@ -1435,7 +1823,33 @@ void updateGame(const Input &in, float dt) {
     while (!G.skids.empty() && G.skids.front().t <= 0) G.skids.erase(G.skids.begin());
     prevIn = in;
 }
+const char *streetName() {
+    static const char *name = "";
+    static float x, z;
+    static int m = -1;
+    if (!cityOn) return "";
+    if (m != mapNow || dist2d(x, z, G.pl.x, G.pl.z) > 5) {
+        m = mapNow;
+        x = G.pl.x;
+        z = G.pl.z;
+        name = streetAt(x, z, G.pl.y);
+    }
+    return name;
+}
 std::vector<V3> routeTo(V3 a, V3 b) {  // street route for the minimap
+    if (cityOn) {
+        static std::vector<V3> last;
+        static V3 fa, fb;
+        static int m = -1;
+        if (m != mapNow || len(a - fa) > 4 || len(b - fb) > 4) {
+            last = cityRoute(a, b);
+            fa = a;
+            fb = b;
+            m = mapNow;
+        }
+        if (!last.empty()) last[0] = a;
+        return last;
+    }
     std::vector<V3> r;
     auto entry = [](V3 p, V3 o, int &i, int &j) {
         float gx = std::floor(p.x / P + .5f), gz = std::floor(p.z / P + .5f);
@@ -1490,7 +1904,7 @@ Input botInput() {
             for (size_t i = 0; i < G.cars.size(); i++) {
                 const Car &c = G.cars[i];
                 if (c.active && c.health > 50 && c.ai != AI_VAN && c.speed() < 3 && c.type != C_POLICE) {
-                    float d = dist2d(c.x, c.z, p.x, p.z) + (c.occupied ? 30 : 0);
+                    float d = dist2d(c.x, c.z, p.x, p.z) + (c.occupied ? 30 : 0) + (c.type == C_RICKSHAW ? 200 : 0);
                     if (d < bd) {
                         bd = d;
                         best = (int)i;
@@ -1544,8 +1958,11 @@ Input botInput() {
         snapToRoad(nav);
         lastCar = p.car;
     }
-    int ni = nav.ni, nj = nav.nj, d = nav.d, nd = nav.nd;
+    int ni = nav.ni, nj = nav.nj, d = nav.d, nd = nav.nd, ways = nav.ways, path[8];
+    std::copy(nav.path, nav.path + 8, path);
     nav = c;
+    std::copy(path, path + 8, nav.path);
+    nav.ways = ways;
     nav.ni = ni;
     nav.nj = nj;
     nav.d = d;
@@ -1572,12 +1989,33 @@ Input botInput() {
         nav.nd = -2;
     } else {
         if (nav.nd == -2) snapToRoad(nav);
-        float al = std::fabs((nav.ni * P - c.x) * DX[nav.d] + (nav.nj * P - c.z) * DZ[nav.d]);
+        if (cityOn && nav.ways > 0) {
+            Way w = wayOf(nav.path[0]);
+            float q = std::fabs((c.x - nodes[w.from].x) * w.dz - (c.z - nodes[w.from].z) * w.dx),
+                  a = (c.x - nodes[w.from].x) * w.dx + (c.z - nodes[w.from].z) * w.dz;
+            if (q > w.half + 5 || a < -15 || a > w.len + 15) snapToRoad(nav);
+        }
+        float al = cityOn ? 0 : std::fabs((nav.ni * P - c.x) * DX[nav.d] + (nav.nj * P - c.z) * DZ[nav.d]);
         V3 rel(c.x - nav.ni * P, 0, c.z - nav.nj * P);
-        if (al > 100 || std::fabs(rel.x * DZ[nav.d] + rel.z * DX[nav.d]) > 20) snapToRoad(nav);
-        followRoad(nav, &t, 21, false);
+        if (!cityOn) if (al > 100 || std::fabs(rel.x * DZ[nav.d] + rel.z * DX[nav.d]) > 20) snapToRoad(nav);
+        followRoad(nav, &t, !cityOn ? 21 : nav.ways > 0 && wayOf(nav.path[0]).e->rank < 2 ? 8 : 13, false);
         float ov, g = gapAhead(c, p.car, ov);
-        if (G.heat < 1 && g < c.speed() * .9f && ov < c.fwdSpeed()) nav.steer = clampf(nav.steer + .35f, -1, 1);
+        overtake(c, g, ov, dt);
+        static float wait = 0, push = 0;
+        push -= dt;
+        if (cityOn && G.heat < 1 && push < 0) {  // brake for people and queues, and squeeze past after a while
+            float v = c.fwdSpeed(), want = g < 2.4f ? 0 : std::max(0.f, ov) + (g - 2.4f) * .9f;
+            if (g < 4 + v * 1.1f && v > want) nav.throttle = clampf((want - v) * .4f - .15f, -1, 0);
+            if (g < 4 && v < .6f) {
+                nav.throttle = 0;
+                nav.hand = true;
+                wait += dt;
+                if (wait > 5) {
+                    wait = 0;
+                    push = 2.5f;
+                }
+            }
+        } else if (G.heat < 1 && g < c.speed() * .9f && ov < c.fwdSpeed()) nav.steer = clampf(nav.steer + .35f, -1, 1);
     }
     in.fwd = nav.throttle;
     in.side = -nav.steer;
@@ -1591,4 +2029,18 @@ Input botInput() {
     } else
         slow = 0;
     return in;
+}
+void showCars() {
+    G.cars.clear();
+    G.peds.clear();
+    V3 f = fwdOf(G.camYaw), r = rightOf(G.camYaw);
+    for (int t = 0; t < C_TYPES; t++) {
+        float a = 0, b = 10 + t * 14.f;  // far enough apart for a photo
+        int k = spawnCar(t, G.pl.x + r.x * a + f.x * b, G.pl.z + r.z * a + f.z * b, G.camYaw + PI, AI_PARKED);
+        if (t == C_WAGON) {
+            G.cars[k].plate = "Dhaka Metro GA,|26-6327";
+            G.cars[k].paint = V3(.60f, .62f, .64f);
+        }
+        G.cars[k].occupied = t == C_RICKSHAW || t == C_CNG;
+    }
 }

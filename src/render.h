@@ -23,6 +23,9 @@ enum Mat {
     MAT_LAMP,
     MAT_CHROME,
     MAT_WATER,
+    MAT_DUSTROAD,
+    MAT_DIRT,
+    MAT_CLEANPAINT,
     MAT_FACADE = 100  // 100 glass tower, 101 concrete, 102 brick, 103 ribbon, 104 rusty shed, 105 shopfront
 };
 inline void material(int m) {
@@ -47,7 +50,8 @@ extern Quality quality;
 extern bool modern;  // true while the shader path is drawing
 
 bool initRenderer();  // needs a GL context; false if shaders are not available
-void addBatch(const std::vector<Inst> &base, const std::vector<Inst> &detail, float x, float z, float r);
+int addBatch(const std::vector<Inst> &base, const std::vector<Inst> &detail, float x, float z, float r);
+void setDetail(int batch, const std::vector<Inst> &detail);  // replaces the small parts later on
 void clearBatches();
 int instanceCount();
 void drawBatches(const View &v, float detailDist);

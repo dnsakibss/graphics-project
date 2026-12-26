@@ -17,7 +17,11 @@ struct Car {
     float x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, yaw = 0, spin = 0, pitch = 0, roll = 0;
     float throttle = 0, steer = 0, steerNow = 0, wheel = 0, health = 100, stall = 0;
     bool hand = false, brakeLight = false, braking = false, keep = false;
-    int ni = 0, nj = 0, d = 0, nd = -1;
+    int ni = 0, nj = 0, d = 0, nd = -1;  // position on the Port Calder grid
+    int path[8], ways = 0, lane = 0; 
+    float pass = 0, passT = 0;           // how far it has pulled out to overtake
+       // streets ahead in a real city, the first is the current one
+    std::string plate;
     float stuck = 0, reverse = 0, blocked = 0, honk = 0, wait = 0, cruise = 12;
     int jams = 0;
     bool occupied = false;
@@ -84,9 +88,12 @@ struct Game {
 extern Game G;
 
 void newGame();
+void eraseSave();
+const char *streetName();  // where the player is, empty in Port Calder
 void startPlay();
 void updateGame(const Input &in, float dt);
 void missionName(int i, std::string &name);
 std::vector<V3> routeTo(V3 from, V3 to);
 Input botInput();  // --bot: plays the missions by itself, used for testing
 int missionCount();
+void showCars();   // test scene: every vehicle in a row

@@ -1,4 +1,5 @@
 // Port Calder: an original open-world driving game in C++ and GLUT.
+#include "city.h"
 #include "hud.h"
 #include "render.h"
 #include "sound.h"
@@ -27,6 +28,12 @@ static Light lightNow() {
     V3 grey = mix(V3(.10f, .12f, .16f), V3(.52f, .57f, .61f), L.day);
     L.sky = mix(L.sky, grey * .85f, wet * .85f);
     L.horizon = mix(L.horizon, grey, wet * .85f);
+    if (cityOn) {  // dust over the city
+        L.horizon = mix(L.horizon, V3(.80f, .77f, .70f), .45f * L.day * (1 - wet));
+        L.sky = mix(L.sky, V3(.56f, .62f, .68f), .5f * L.day);
+        float g = (L.amb.x + L.amb.y + L.amb.z) / 3;
+        L.amb = mix(L.amb, V3(g * 1.06f, g, g * .92f), .75f * L.day);
+    }
     float a = (h - 6) / 12 * PI;
     if (el < -.03f) a = std::fmod(h + 6, 24.f) / 12 * PI - PI + .9f;
     float e = std::fabs(std::sin(a));
@@ -42,6 +49,10 @@ static void updateCamera(float dt) {
         float a = G.time * .05f + 2.2f;
         camPos = V3(320 + std::cos(a) * 330, 78, 320 + std::sin(a) * 330);
         V3 t(320, 34, 320);
+        if (cityOn) {
+            t = DEPOT + V3(0, 6, 0);
+            camPos = DEPOT + V3(std::cos(a) * 150, 62, std::sin(a) * 150);
+        }
         view.eye = camPos;
         view.fwd = norm(t - camPos);
         haveCam = false;
@@ -106,7 +117,7 @@ static void updateCamera(float dt) {
     }
     view.right = norm(cross(view.fwd, V3(0, 1, 0)));
     view.up = cross(view.right, view.fwd);
-    view.fogEnd = mix(1150.f, 430.f, G.rain);
+    view.fogEnd = cityOn ? mix(720.f, 340.f, G.rain) : mix(1150.f, 430.f, G.rain);
 }
 static void drawSky(const Light &L) {
     glDisable(GL_DEPTH_TEST);
@@ -210,14 +221,28 @@ static void drawActors(bool shadow, const View &view) {
         V3 pc = c.health <= 0 ? V3(.10f, .10f, .10f) : c.paint;
         lit(true);
         drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel);
-        if (!shadow && c.occupied && d < 60 && c.type != C_VAN) {
-            const CarSpec &s = SPEC[c.type];
-            glTranslatef(s.halfW * .42f, s.height - 1.72f, 0);
-            glPushMatrix();
-            glTranslatef(0, .1f, .05f);
-            glScalef(.8f, .8f, .8f);
-            drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, 0, 0, 0, true);
-            glPopMatrix();
+        if (!shadow && d < 34) drawPlates(c.type, c.plate, d);
+        if (c.type == C_RICKSHAW || c.type == C_CNG) {  // open vehicles show who is inside
+            bool cng = c.type == C_CNG;
+            float turn = c.wheel * .8f;
+            if (c.occupied && d < 110) {
+                glPushMatrix();
+                glTranslatef(0, cng ? .02f : .22f, cng ? .02f : .10f);
+                glScalef(.86f, .86f, .86f);
+                if (cng)
+                    drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, 0, 0, 0, true);
+                else
+                    drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, turn, .75f, 0, false);
+                glPopMatrix();
+                if (c.ai != AI_PLAYER && c.lane != 3 && c.lane != 4) {  // a passenger on most of them
+                    glPushMatrix();
+                    glTranslatef(c.lane % 2 ? .2f : -.2f, cng ? -.02f : .12f, cng ? -.86f : -.74f);
+                    glScalef(.84f, .84f, .84f);
+                    Look l = {c.driver.skin, c.paint, c.driver.legs, c.driver.hair, false};
+                    drawPerson(l, 0, 0, 0, true);
+                    glPopMatrix();
+                }
+            }
         }
         glPopMatrix();
     }
@@ -447,7 +472,7 @@ static void passGround(const Light &L) {
     drawSea(G.time);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     lit(false);
-    drawGround();
+    drawGround(view);
     glEnable(GL_BLEND);
     glDepthMask(0);
     fx(1, true);
@@ -533,7 +558,7 @@ static void renderWorld() {
     glDepthMask(0);
     drawSea(G.time);
     glDepthMask(1);
-    drawGround();  // the ground is painted back to front, so markings never flicker
+    drawGround(view);  // the ground is painted back to front, so markings never flicker
     glDisable(GL_LIGHTING);
     glDepthMask(0);
     glEnable(GL_BLEND);
@@ -579,7 +604,7 @@ static void updateSound() {
     s.siren = nearest < 200 ? 1 / (1 + nearest * .05f) : 0;
     s.rain = G.rain;
     float edge = std::max(std::max(-p.x, p.x - CITY), std::max(-p.z, p.z - CITY));
-    s.sea = smooth(-90, 55, edge);
+    s.sea = cityOn ? 0 : smooth(-90, 55, edge);
     s.night = lightNow().night;
     soundScene(s);
 }
@@ -627,11 +652,19 @@ static void saveAndQuit() {
     soundClose();
     std::exit(0);
 }
+static void changeMap(int by) {
+    int n = (int)maps.size();
+    if (n < 2) return;
+    loadMap((mapNow + by + n) % n);
+    newGame();
+    haveCam = false;
+}
 static void keyDown(unsigned char k, int, int) {
     shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
     k = (unsigned char)std::tolower(k);
     keys[k] = true;
     if (G.mode == M_TITLE) {
+        if (k == 'a' || k == 'd') changeMap(k == 'd' ? 1 : -1);
         if (k == 13 || k == ' ') {
             startPlay();
             applyCursor();
@@ -655,7 +688,7 @@ static void keyDown(unsigned char k, int, int) {
         }
         if (k == 'q') saveAndQuit();
         if (k == 'n') {
-            std::remove("portcalder.sav");
+            eraseSave();
             newGame();
             haveCam = false;
             startPlay();
@@ -691,6 +724,7 @@ static void keyUp(unsigned char k, int, int) {
 }
 static void specDown(int k, int, int) {
     if (k >= 0 && k < 256) special[k] = true;
+    if (G.mode == M_TITLE && (k == GLUT_KEY_LEFT || k == GLUT_KEY_RIGHT)) changeMap(k == GLUT_KEY_RIGHT ? 1 : -1);
     if (k == 0x70 || k == 0x71) shiftHeld = true;
     if (k == GLUT_KEY_F11) {
         fullscreen = !fullscreen;
@@ -756,25 +790,27 @@ static void reshape(int w, int h) {
 
 // Test helpers: --bot plays the jobs without drawing and prints what happened. --shot FILE saves one frame.
 static void runBot() {
-    std::remove("portcalder.sav");
+    eraseSave();
     newGame();
     startPlay();
     botMode = quiet = true;
     if (std::getenv("SEED")) rng = Rng(std::atoi(std::getenv("SEED")));
+    if (std::getenv("JOB")) G.mission = std::atoi(std::getenv("JOB")) - 1;
     int last = -9, lastM = -1, fails = 0;
     float t0 = 0;
     Mode lm = M_PLAY;
-    for (int i = 0; i < 60 * 60 * 45 && G.mission < missionCount(); i++) {
+    int limit = std::getenv("MINUTES") ? std::atoi(std::getenv("MINUTES")) : 45, every = std::getenv("TRACE") ? 300 : 6000;
+    for (int i = 0; i < 60 * 60 * limit && G.mission < missionCount(); i++) {
         step(1 / 60.f);
-        if (i % 6000 == 5999) {
+        if (i % every == every - 1) {
             int a = 0, st = 0;
             for (const Car &c : G.cars)
                 if (c.active && c.ai == AI_TRAFFIC) {
                     a++;
                     st += c.speed() < .3f;
                 }
-            std::printf("    .. %.0fs at (%.0f,%.0f) car %d heat %.1f, goal %.0f m, traffic %d, %d stopped\n", G.time,
-                        G.pl.x, G.pl.z, G.pl.car, G.heat, dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z), a, st);
+            std::printf("    .. %.0fs at (%.0f,%.0f) %.0f m/s car %d heat %.1f, goal %.0f m, traffic %d, %d stopped\n", G.time,
+                        G.pl.x, G.pl.z, G.pl.car < 0 ? 0 : G.cars[G.pl.car].speed(), G.pl.car, G.heat, dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z), a, st);
         }
         if (G.mode != lm) {
             if (G.mode != M_PLAY)
@@ -802,7 +838,28 @@ static void runBot() {
         }
     std::printf("RESULT jobs %d/%d, failures %d, time %.0fs, cash $%d, traffic %d (%d stopped)\n", G.mission,
                 missionCount(), fails, G.time, G.pl.cash, act, stopped);
-    std::remove("portcalder.sav");
+    eraseSave();
+}
+// --check drives an imaginary car along every lane and reports walls and steps in the way.
+static void runCheck() {
+    int blocked = 0, steps = 0, all = 0;
+    for (size_t i = 0; i < roads.size(); i++)
+        for (int r = 0; r < (roads[i].oneway ? 1 : 2); r++) {
+            Way w = wayOf((int)i * 2 + r);
+            if (!nodes[w.from].core || !nodes[w.to].core) continue;
+            float last = nodes[w.from].y;
+            for (float t = 0; t <= w.len; t += 1.5f, all++) {
+                V3 p = wayPoint((int)i * 2 + r, t, laneOffset((int)i * 2 + r, 0));
+                float x = p.x, z = p.z, h = cityHeight(x, z, last);
+                bool hit = pushOut(x, z, .95f, h + .5f, 0) && dist2d(x, z, p.x, p.z) > .15f;
+                if (hit && ++blocked < 14)
+                    std::printf("blocked street %d rank %d deck %d at (%.0f,%.0f) y %.1f by %.1f m\n", (int)i, w.e->rank, w.e->deck, p.x, p.z, h, dist2d(x, z, p.x, p.z));
+                if (std::fabs(h - last) > .8f && ++steps < 8)
+                    std::printf("step on street %d at (%.0f,%.0f) from %.1f to %.1f, road %.1f\n", (int)i, p.x, p.z, last, h, p.y);
+                last = h;
+            }
+        }
+    std::printf("%d points, %d blocked, %d steps\n", all, blocked, steps);
 }
 static void savePpm(const char *path) {
     std::vector<unsigned char> px(winW * winH * 3);
@@ -820,24 +877,31 @@ int main(int argc, char **argv) {
     glutInitWindowSize(winW, winH);
     glutCreateWindow("Port Calder");
     glEnable(GL_MULTISAMPLE);
-    const char *wav = 0, *shot = 0, *scene = "walk";
+    const char *city = "", *wav = 0, *shot = 0, *scene = "walk";
     bool classic = false, fast = false;
-    float hour = -1, px = -1, pz = 0, yaw = 9, secs = 4;
-    bool bot = false, rain = false, map = false;
+    float hour = -1, px = -1e6f, pz = 0, yaw = 9, secs = 4, pick = C_WAGON, turn = .6f;
+    bool check = false, bot = false, rain = false, map = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--bot") bot = true;
+        if (a == "--check") check = true;
         if (a == "--rain") rain = true;
         if (a == "--map") map = true;
         if (a == "--classic") classic = true;
         if (a == "--fast") fast = true;
         if (i + 1 < argc) {
-            if (a == "--shot")
+            if (a == "--city")
+                city = argv[++i];
+            else if (a == "--shot")
                 shot = argv[++i];
             else if (a == "--wav")
                 wav = argv[++i];
             else if (a == "--scene")
                 scene = argv[++i];
+            else if (a == "--car")
+                pick = (float)std::atof(argv[++i]);
+            else if (a == "--turn")
+                turn = (float)std::atof(argv[++i]);
             else if (a == "--hour")
                 hour = (float)std::atof(argv[++i]);
             else if (a == "--secs")
@@ -853,6 +917,15 @@ int main(int argc, char **argv) {
     glClear(GL_COLOR_BUFFER_BIT);
     initGfx();
     initWorld();
+    int start = 0;
+    for (size_t i = 0; i < maps.size(); i++)  // --city NAME, or --city port
+        if (*city && (maps[i].file == std::string(city) + ".city" || (maps[i].file.empty() && std::string(city) == "port")))
+            start = (int)i;
+    loadMap(start);
+    if (check) {
+        runCheck();
+        return 0;
+    }
     shaders = !bot && initRenderer();
     quality = !shaders || classic ? Q_CLASSIC : fast ? Q_FAST : Q_FULL;
     glGetError();
@@ -864,7 +937,7 @@ int main(int argc, char **argv) {
     }
     if (shot) {
         std::string s = scene;
-        if (px >= 0) {
+        if (px > -1e5f) {
             G.pl.x = px;
             G.pl.z = pz;
         }
@@ -883,6 +956,13 @@ int main(int argc, char **argv) {
             updateCamera(1 / 60.f);
         }
         bigMap = map;
+        if (s == "cars") {
+            showCars();
+            G.camPitch = .30f;
+            G.mode = M_TITLE;
+            G.time = 20;
+            quiet = true;
+        }
         updateCamera(0);
         if (wav) {  // --wav FILE writes what the player would hear
             soundInit();
@@ -900,16 +980,24 @@ int main(int argc, char **argv) {
                 std::fclose(f);
             }
         }
+        if (s == "cars") {  // --car N picks one, --turn A walks round it
+            const Car &c = G.cars[(int)clampf(pick, 0, C_TYPES - 1.f)];
+            float a = c.yaw + turn, d = SPEC[c.type].halfL * 2.1f + 1.4f;
+            view.eye = V3(c.x + std::sin(a) * d, 1.35f + SPEC[c.type].height * .3f, c.z + std::cos(a) * d);
+            view.fwd = norm(V3(c.x, SPEC[c.type].height * .42f, c.z) - view.eye);
+            view.right = norm(cross(view.fwd, V3(0, 1, 0)));
+            view.up = cross(view.right, view.fwd);
+        }
         for (int k = 0; k < 5; k++) renderWorld();
         int t0 = glutGet(GLUT_ELAPSED_TIME);
         renderWorld();
-        drawHud(winW, winH, bigMap);
+        if (s != "cars") drawHud(winW, winH, bigMap);
         glFinish();
         std::printf("frame %d ms, gl error %d\n", glutGet(GLUT_ELAPSED_TIME) - t0, glGetError());
         savePpm(shot);
         return 0;
     }
-    if (px >= 0) {  // --at X Z also works in a normal run
+    if (px > -1e5f) {  // --at X Z also works in a normal run
         G.pl.x = px;
         G.pl.z = pz;
     }
