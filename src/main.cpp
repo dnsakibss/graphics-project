@@ -64,7 +64,7 @@ static void updateCamera(float dt) {
         V3 t(320, 34, 320);
         if (cityOn) {
             t = DEPOT + V3(0, 6, 0);
-            camPos = DEPOT + V3(std::cos(a) * 150, 62, std::sin(a) * 150);
+            camPos = DEPOT + V3(std::cos(a) * 170, 105, std::sin(a) * 170);
         }
         view.eye = camPos;
         view.fwd = norm(t - camPos);

@@ -289,7 +289,7 @@ static void groundList(int ci, bool pbr) {
             if (layer < 2) {
                 float w = e.half + (layer ? 0 : walkway(e));
                 if (layer)
-                    glColor3f(1.05f, 1.05f, 1.05f);
+                    glColor3f(.80f, .80f, .81f);
                 else
                     glColor3f(.92f, .88f, .82f);
                 ribbon(e, s.t0, s.t1, -w, w, layer ? 9 : 5);
@@ -331,7 +331,7 @@ static void groundList(int ci, bool pbr) {
                 disc(n, r + walk, 5);
             }
             if (layer == 1) {
-                glColor3f(1.05f, 1.05f, 1.05f);
+                glColor3f(.80f, .80f, .81f);
                 disc(n, r, 9);
             }
             if (layer == 2 && n.signal >= 0)
@@ -529,14 +529,51 @@ static bool joins(float x, float z, float y, int self) {  // another ramp contin
     return std::fabs(p.y - y) < 1.2f && dist2d(p.x, p.z, x, z) < r.half - .4f;
 }
 static std::vector<std::vector<int>> cellFills;
+static int waitFor = -1;  // which of the lists below takes the next faces, -1: draw at once
 static void asphalt() {
+    waitFor = modern ? -1 : 0;
     material(modern ? MAT_DUSTROAD : MAT_PLASTER);
     if (modern)
-        glColor3f(1.05f, 1.05f, 1.05f);
+        glColor3f(.80f, .80f, .81f);
     else
         glColor3f(.33f, .33f, .34f);
 }
+// Without shaders the raised roads need their pictures bound one after the other, so their faces wait here.
+struct Face {
+    V3 p[4];
+};
+static std::vector<Face> waiting[3];  // asphalt, earth, grass
+static void drawWaiting() {
+    static const Tex LOOK[] = {T_ASPHALT, T_CONCRETE, T_GRASS};
+    static const float SIZE[] = {7, 9, 12};
+    for (int k = 0; k < 3; k++) {
+        if (waiting[k].empty()) continue;
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, tex[LOOK[k]]);
+        if (k == 0) glColor3f(.86f, .86f, .88f);
+        if (k == 1) glColor3f(.53f, .51f, .48f);
+        if (k == 2) glColor3f(.66f, .72f, .52f);
+        glBegin(GL_QUADS);
+        for (const Face &q : waiting[k]) {
+            V3 n = norm(cross(q.p[1] - q.p[0], q.p[2] - q.p[0]));
+            if (n.y < 0) n = n * -1;
+            glNormal3f(n.x, n.y, n.z);
+            for (const V3 &v : q.p) {
+                glTexCoord2f(v.x / SIZE[k], v.z / SIZE[k]);
+                glVertex3f(v.x, v.y, v.z);
+            }
+        }
+        glEnd();
+        glDisable(GL_TEXTURE_2D);
+        waiting[k].clear();
+    }
+}
 static void face4(V3 a, V3 b, V3 c, V3 d) {  // a quad that looks up
+    if (waitFor >= 0) {
+        Face q = {{a, b, c, d}};
+        waiting[waitFor].push_back(q);
+        return;
+    }
     V3 n = norm(cross(b - a, c - a));
     if (n.y < 0) n = n * -1;
     glNormal3f(n.x, n.y, n.z);
@@ -546,6 +583,7 @@ static void face4(V3 a, V3 b, V3 c, V3 d) {  // a quad that looks up
     glVertex3f(d.x, d.y, d.z);
 }
 static void shoulderLook(bool side, bool main) {
+    waitFor = modern ? -1 : side && main ? 2 : 1;
     if (side && main) {
         material(MAT_GRASS);
         glColor3f(.54f, .58f, .43f);
@@ -558,20 +596,28 @@ static void shoulderLook(bool side, bool main) {
 static void bankPiece(const RoadEdge &e, const Strip &s) {
     V3 a = wayPoint((int)(&e - &roads[0]) * 2, s.t0, 0), b = wayPoint((int)(&e - &roads[0]) * 2, s.t1, 0), l(e.dz, 0, -e.dx), up(0, .03f, 0);
     float w = e.half, o = w + walkway(e);
+    int self = (int)(&e - &roads[0]);
     asphalt();
     face4(a - l * w + up, b - l * w + up, b + l * w + up, a + l * w + up);
+    waitFor = -1;
     if (e.rank > 1) {
         material(MAT_ROADPAINT);
         glColor3f(.82f, .82f, .78f);
         V3 u(0, .05f, 0), f(e.dx, 0, e.dz), d = norm(b - a);
         for (float t = 0; t < s.t1 - s.t0 - 3; t += 8) {
             V3 p = a + d * t + u, q = a + d * (t + 3) + u;
+            if (joins(p.x, p.z, p.y, self) || joins(q.x, q.z, q.y, self)) continue;
             face4(p - l * .07f, q - l * .07f, q + l * .07f, p + l * .07f);
         }
         if (e.rank > 2)
             for (int k = -1; k <= 1; k += 2) {
                 V3 c = l * (k * (w - .3f)) + u;
-                face4(a + c - l * .06f, b + c - l * .06f, b + c + l * .06f, a + c + l * .06f);
+                int n = std::max(1, (int)((s.t1 - s.t0) / 5));
+                for (int i = 0; i < n; i++) {  // no line across the streets that join here
+                    V3 p = mix(a, b, (float)i / n) + c, q = mix(a, b, (i + 1.f) / n) + c;
+                    if (joins(p.x, p.z, p.y, self) || joins(q.x, q.z, q.y, self)) continue;
+                    face4(p - l * .06f, q - l * .06f, q + l * .06f, p + l * .06f);
+                }
             }
     }
     for (int k = -1; k <= 1; k += 2) {
@@ -862,7 +908,9 @@ static void extraList(int ci) {
         if (e.deck) {
             asphalt();
             V3 ahead = norm(b - a) * .3f;
-            slab(a - ahead, b + ahead, l, -e.half, e.half, -.12f, .02f);
+            if (waitFor == 0) face4(a - ahead - l * e.half + V3(0, .02f, 0), b + ahead - l * e.half + V3(0, .02f, 0), b + ahead + l * e.half + V3(0, .02f, 0), a - ahead + l * e.half + V3(0, .02f, 0));
+            waitFor = -1;
+            slab(a - ahead, b + ahead, l, -e.half, e.half, -.12f, modern ? .02f : 0);
             material(MAT_CONCRETE);
             glColor3f(.74f, .73f, .70f);
             float low = std::min(a.y, b.y);
@@ -879,6 +927,7 @@ static void extraList(int ci) {
             continue;
         }
         if (e.bank) bankPiece(e, s);
+        waitFor = -1;
         if (e.rank > 2 || e.len < 16 || e.bank) continue;
         // power poles with their famous tangle of cables
         V3 p, q;
@@ -914,6 +963,7 @@ static void extraList(int ci) {
         }
     }
     for (int i : cellNodes[ci]) bankNode(nodes[i]);
+    waitFor = -1;
     for (int i : cellDividers[ci]) drawDivider(dividers[i]);
     for (int i : cellRails[ci]) metroPiece(rails[i]);
     material(MAT_CONCRETE);
@@ -930,6 +980,7 @@ static void extraList(int ci) {
         slab(m - f * .8f, m + f * .8f, l, p.leg[0] - .9f, p.leg[1] + .9f, -2.25f, -1.25f);
     }
     glEnd();
+    drawWaiting();
     for (int id : c.towers) {  // mosques get a dome and a minaret
         const Tower &t = towers[id];
         if (t.kind != 3 || t.hx < 4 || t.hz < 3) continue;
@@ -1141,7 +1192,7 @@ void cityBuildView() {
                 for (float t = 8; t < e.len - 8 && left; t += 13) {
                     bool bus = g.f() < .6f;
                     V3 p = wayPoint((int)i * 2 + r, t, (e.half + (bus ? 1.6f : 1.1f)) * cityHand), f(w.dx, 0, w.dz);
-                    bool ok = dist2d(p.x, p.z, DEPOT.x, DEPOT.z) > 20 && !insideBuilding(p.x, 1, p.z);
+                    bool ok = dist2d(p.x, p.z, DEPOT.x, DEPOT.z) > 20 && dist2d(p.x, p.z, s.x, s.z) > 26 && !insideBuilding(p.x, 1, p.z);
                     for (int k = -1; k <= 1; k += 2) ok = ok && freeSpot(p.x + f.x * 5 * k, p.z + f.z * 5 * k, .4f, 3);
                     if (!ok) continue;
                     Spot sp = {p.x, p.z, std::atan2(w.dx, w.dz), bus ? C_BUS : C_CNG, -1};

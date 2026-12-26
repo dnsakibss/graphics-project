@@ -2205,12 +2205,15 @@ void goToPlace(int i) {
     at = clampf(at, std::min(3.f, w.len / 2), std::max(w.len - 3, w.len / 2));
     V3 q = wayPoint(e * 2, at, p.car >= 0 ? laneOffset(e * 2, 0) : (w.half + (w.e->deck ? -.7f : .8f)) * cityHand);
     if (p.car < 0 && !w.e->deck && insideBuilding(q.x, 1, q.z)) q = wayPoint(e * 2, at, (w.half - .6f) * cityHand);
-    for (Car &c : G.cars)
-        if (c.active && (p.car < 0 || &c != &G.cars[p.car]) && dist2d(c.x, c.z, q.x, q.z) < 14) {
-            c.active = false;
-            for (Spot &o : spots)
-                if (o.car == (int)(&c - &G.cars[0])) o.car = -1;
-        }
+    auto clear = [&]() {
+        for (size_t i = 0; i < G.cars.size(); i++)
+            if (G.cars[i].active && (int)i != p.car && dist2d(G.cars[i].x, G.cars[i].z, q.x, q.z) < 14) {
+                G.cars[i].active = false;
+                for (Spot &o : spots)
+                    if (o.car == (int)i) o.car = -1;
+            }
+    };
+    clear();
     p.x = q.x;
     p.z = q.z;
     p.y = q.y;
@@ -2229,6 +2232,7 @@ void goToPlace(int i) {
     G.time = 0;  // fill the streets at once, also where the player looks
     for (int k = 0; k < 160; k++) populate();
     G.time = t;
+    clear();
     notify(s.name);
 }
 void startPlay() {
