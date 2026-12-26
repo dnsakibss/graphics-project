@@ -88,7 +88,8 @@ static int spawnCar(int type, float x, float z, float yaw, Ai ai) {
                                    : REAL[rng.i(10)];
     static const char *const SERIES[] = {"KA", "KHA", "GA", "GHA", "CHA"};
     char num[48];
-    std::snprintf(num, sizeof num, "Dhaka Metro %s,|%02d-%04d", type == C_CNG ? "THA" : type == C_BUS ? "BA" : SERIES[rng.i(5)],
+    std::snprintf(num, sizeof num, "%s %s,|%02d-%04d", mapNow >= 0 && cityOn ? maps[mapNow].plate.c_str() : "Dhaka Metro",
+                  type == C_CNG ? "THA" : type == C_BUS ? "BA" : SERIES[rng.i(5)],
                   11 + rng.i(40), 1000 + rng.i(8999));
     c.plate = num;
     G.cars[i] = c;
@@ -1040,7 +1041,7 @@ static void writeCityMissions() {
     MISSIONS.push_back(m);
     m.name = "Borrowed Wheels";
     m.pay = 600;
-    m.steps = {{S_TAKE, at[2].x, at[2].z, "Take the orange Supra by the lake", "Mitu",
+    m.steps = {{S_TAKE, at[2].x, at[2].z, "Take the orange Supra " + maps[mapNow].waterside, "Mitu",
                 "A client lost his keys at the lake. He pays well and asks us not to ask.", 0, 0},
                {S_LOSE, GARAGE.x, GARAGE.z, "Lose the patrol", "Rafi", "Apa, his story has a siren in it.", 0, 2},
                {S_BRING, at[6].x, at[6].z, on("Bring the Supra to ", 6, ""), "Mitu",
@@ -1048,7 +1049,7 @@ static void writeCityMissions() {
     MISSIONS.push_back(m);
     m.name = "Friday Morning";
     m.pay = 900;
-    int GATES[8], from = 0;
+    int GATES[5], from = 0;
     bool used[10] = {true, false, false, false, false, false, false, false, false, true};
     for (int &g : GATES) {  // always on to the nearest gate that is left
         float best = 1e9f;
@@ -1064,12 +1065,12 @@ static void writeCityMissions() {
         from = g;
     }
     m.steps.clear();
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 5; i++) {
         char t[40];
-        std::snprintf(t, sizeof t, i == 7 ? "Final gate" : "Gate %d of 8", i + 1);
-        Step s = {S_GOTO, at[GATES[i]].x, at[GATES[i]].z, t, i == 0 || i == 7 ? "Babu" : "",
-                  i == 0   ? "Empty roads only happen once a week. Eight gates. Loser buys the paratha."
-                  : i == 7 ? "Last one. I can smell the tea already."
+        std::snprintf(t, sizeof t, i == 4 ? "Final gate" : "Gate %d of 5", i + 1);
+        Step s = {S_GOTO, at[GATES[i]].x, at[GATES[i]].z, t, i == 0 || i == 4 ? "Babu" : "",
+                  i == 0   ? "Empty roads only happen once a week. Five gates. Loser buys the paratha."
+                  : i == 4 ? "Last one. I can smell the tea already."
                            : "",
                   secs(i ? GATES[i - 1] : 0, GATES[i], 4.f, i ? 30 : 60), 0};
         m.steps.push_back(s);

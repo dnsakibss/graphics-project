@@ -248,7 +248,7 @@ void drawHud(int w, int h, bool bigMap) {
         glVertex2f(W * .72f, 0);
         glEnd();
         if (cityOn) {
-            text(70, H - 230, 96, "DHAKA", AMBER, 1, 0, .13f);
+            text(70, H - 230, maps[mapNow].city.size() > 6 ? 78 : 96, maps[mapNow].city.c_str(), AMBER, 1, 0, .13f);
             text(74, H - 278, 17, "Real streets, honking rickshaws and one silver Fielder", CREAM);
             text(74, 40, 10, "Map data: OpenStreetMap contributors, Overture Maps Foundation. License ODbL", CREAM);
         } else {
@@ -303,7 +303,7 @@ void drawHud(int w, int h, bool bigMap) {
                 }
             text(40, 66, 9, "Map data: OpenStreetMap contributors, Overture Maps Foundation", CREAM);
         }
-        wrapText(40, H - 70, 26, maps[mapNow].title, 260, CREAM, 0);
+        wrapText(40, H - 120, 26, maps[mapNow].title, 260, CREAM, 0);
         disc(50, H - 150, 7, AMBER, 1);
         text(68, H - 156, 14, "Current job", CREAM);
         disc(50, H - 178, 7, TEAL, 1, 4);

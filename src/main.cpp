@@ -844,7 +844,7 @@ static void runBot() {
 }
 // --check drives an imaginary car along every lane and reports walls and steps in the way.
 static void runCheck() {
-    int blocked = 0, steps = 0, all = 0;
+    int blocked = 0, border = 0, steps = 0, all = 0;
     for (size_t i = 0; i < roads.size(); i++)
         for (int r = 0; r < (roads[i].oneway ? 1 : 2); r++) {
             Way w = wayOf((int)i * 2 + r);
@@ -854,14 +854,16 @@ static void runCheck() {
                 V3 p = wayPoint((int)i * 2 + r, t, laneOffset((int)i * 2 + r, 0));
                 float x = p.x, z = p.z, h = cityHeight(x, z, last);
                 bool hit = pushOut(x, z, .95f, h + .5f, 0) && dist2d(x, z, p.x, p.z) > .15f;
-                if (hit && ++blocked < 14)
+                bool rim = p.x < mapX0 + 8 || p.x > mapX1 - 8 || p.z < mapZ0 + 8 || p.z > mapZ1 - 8;
+                border += hit && rim;
+                if (hit && !rim && ++blocked < 14)
                     std::printf("blocked street %d rank %d deck %d at (%.0f,%.0f) y %.1f by %.1f m\n", (int)i, w.e->rank, w.e->deck, p.x, p.z, h, dist2d(x, z, p.x, p.z));
                 if (std::fabs(h - last) > .8f && ++steps < 8)
                     std::printf("step on street %d at (%.0f,%.0f) from %.1f to %.1f, road %.1f\n", (int)i, p.x, p.z, last, h, p.y);
                 last = h;
             }
         }
-    std::printf("%d points, %d blocked, %d steps\n", all, blocked, steps);
+    std::printf("%d points, %d blocked, %d at the map border, %d steps\n", all, blocked, border, steps);
 }
 static void savePpm(const char *path) {
     std::vector<unsigned char> px(winW * winH * 3);

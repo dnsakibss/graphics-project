@@ -10,6 +10,8 @@ Pick a map on the title screen with the left and right arrow keys.
 | --- | --- |
 | Dhanmondi and Mohammadpur | Real streets, building outlines and the lake, from Satmasjid Road to Bosila |
 | Kuril and Bashundhara | Real streets, building outlines, the Kuril flyover and the expressways |
+| Chattogram | GEC, Tiger Pass and Lalkhan Bazar with the long flyover. The ground is flat, without the real hills |
+| Sylhet | Zindabazar and Ambarkhana, with the Surma river and its bridges |
 | Port Calder | The original invented city |
 
 Street names, street shapes and building outlines are real. Shop signs, characters and stories are invented, and the facades are generated, so buildings do not look like the real ones.

@@ -960,16 +960,22 @@ void initWorld() {
     std::string list = mapPath("cities.txt");
     if (FILE *f = list.empty() ? 0 : std::fopen(list.c_str(), "r")) {
         char line[160];
-        while (std::fgets(line, sizeof line, f)) {  // file name | title
+        while (std::fgets(line, sizeof line, f)) {  // the first line of the file explains the columns
             std::string t = line;
-            size_t bar = t.find('|'), end = t.find_last_not_of("\r\n ");
-            if (t[0] == '#' || bar == std::string::npos) continue;
-            MapInfo m = {t.substr(0, bar) + ".city", t.substr(bar + 1, end - bar)};
+            if (t[0] == '#' || t.find('|') == std::string::npos) continue;
+            t.erase(t.find_last_not_of("\r\n ") + 1);
+            std::string part[5] = {"", "", "BANGLADESH", "Dhaka Metro", "by the water"};
+            for (int i = 0; i < 5 && !t.empty(); i++) {
+                size_t bar = t.find('|');
+                part[i] = t.substr(0, bar);
+                t = bar == std::string::npos ? "" : t.substr(bar + 1);
+            }
+            MapInfo m = {part[0] + ".city", part[1], part[2], part[3], part[4]};
             if (!mapPath(m.file).empty()) maps.push_back(m);
         }
         std::fclose(f);
     }
-    MapInfo port = {"", "PORT CALDER"};
+    MapInfo port = {"", "PORT CALDER", "", "", ""};
     maps.push_back(port);
 }
 bool loadMap(int i) {

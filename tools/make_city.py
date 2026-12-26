@@ -23,6 +23,14 @@ CITIES = {
         ('DEPOT', 90.4235, 23.8130), ('GARAGE', 90.4300, 23.8165), ('CLINIC', 90.4270, 23.8080), ('STATION', 90.4215, 23.8060),
         ('LAKE', 90.4180, 23.8040), ('SATMASJID', 90.4250, 23.8100), ('TOWNHALL', 90.4350, 23.8150), ('ASADGATE', 90.4210, 23.8200),
         ('MANIKMIA', 90.4185, 23.8290), ('RINGROAD', 90.4330, 23.8210), ('BOSILA', 90.4330, 23.8080), ('RAYERBAZAR', 90.4250, 23.8290)]),
+    'chattogram': dict(box=(91.8000, 22.3250, 91.8390, 22.3660), left=1, places=[
+        ('DEPOT', 91.8215, 22.3585), ('GARAGE', 91.8160, 22.3530), ('CLINIC', 91.8300, 22.3590), ('STATION', 91.8230, 22.3500),
+        ('LAKE', 91.8297, 22.3475), ('SATMASJID', 91.8250, 22.3560), ('TOWNHALL', 91.8160, 22.3480), ('ASADGATE', 91.8262, 22.3430),
+        ('MANIKMIA', 91.8130, 22.3420), ('RINGROAD', 91.8340, 22.3420), ('BOSILA', 91.8120, 22.3290), ('RAYERBAZAR', 91.8080, 22.3600)]),
+    'sylhet': dict(box=(91.8510, 24.8800, 91.8900, 24.9180), left=1, places=[
+        ('DEPOT', 91.8700, 24.8960), ('GARAGE', 91.8650, 24.9000), ('CLINIC', 91.8620, 24.9010), ('STATION', 91.8720, 24.8915),
+        ('LAKE', 91.8680, 24.8885), ('SATMASJID', 91.8690, 24.9000), ('TOWNHALL', 91.8740, 24.8990), ('ASADGATE', 91.8690, 24.9050),
+        ('MANIKMIA', 91.8800, 24.8970), ('RINGROAD', 91.8660, 24.9100), ('BOSILA', 91.8700, 24.8830), ('RAYERBAZAR', 91.8580, 24.9050)]),
 }
 HALF = dict(motorway=6, trunk=7, primary=6, secondary=5.5, tertiary=4.2, residential=3.1, unclassified=3.1, living_street=2.5, service=2.5)
 RANK = dict(motorway=6, trunk=5, primary=4, secondary=3, tertiary=2)

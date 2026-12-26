@@ -22,8 +22,8 @@ vec3 shade(vec3 alb, vec3 N, vec3 p, float rough, float metal, float ao, vec3 em
     vec3 c = brdf(alb, f0, rough, N, V, uSunDir, metal) * uSun * PI * shadowSoft(p, N);
     vec3 amb = mix(uAmb * vec3(.62, .58, .55), uAmb, N.y * .5 + .5); c += amb * alb * (1. - metal) * ao;
     vec3 F = fresnel(f0, nv) * (1. - rough * .75); c += skyCol(reflect(-V, N)) * F * ao;
-    if (!ground) for (int i = 0; i < uLN; i++) { vec3 d = uL[i].xyz - p; float q = dot(d, d), R = uL[i].w; if (q > R * R) continue; float w = 1. - q / (R * R); c += brdf(alb, f0, max(rough, .2), N, V, d / sqrt(q), metal) * uLC[i] * w * w * PI * 6. / (q + 4.); }
-    return c + emis; }
+    if (!ground) for (int i = 0; i < uLN; i++) { vec3 d = uL[i].xyz - p; float q = dot(d, d), R = uL[i].w; if (q > R * R) continue; float w = 1. - q / (R * R); c += min(brdf(alb, f0, max(rough, .2), N, V, d / sqrt(q + .001), metal) * uLC[i] * w * w * PI * 6. / (q + 4.), vec3(2.5)); }
+    c += emis; return any(isnan(c)) || any(isinf(c)) ? vec3(0) : min(c, vec3(24)); }
 // world or object position -> texture layer, with a bumped normal
 void layer(int L, float scale, vec3 p, inout vec3 N, float bump, out vec3 alb, out float rough, out float ao, out float hgt) {
     vec3 a = abs(N), T, B; vec2 uv; if (a.y > a.x && a.y > a.z) { uv = p.xz; T = vec3(1, 0, 0); B = vec3(0, 0, 1); } else if (a.x > a.z) { uv = p.zy; T = vec3(0, 0, 1); B = vec3(0, 1, 0); } else { uv = p.xy; T = vec3(1, 0, 0); B = vec3(0, 1, 0); }
@@ -140,7 +140,7 @@ static const char *FS_GRADE = R"(#version 330 compatibility
 in vec2 uv; uniform sampler2D uTex, uBloom, uVol; uniform vec2 uPx; uniform vec3 uGrade; uniform float uTime, uHasVol; layout(location = 0) out vec4 o;
 vec3 film(vec3 x) { return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
 void main() {
-    vec3 c = texture(uTex, uv).rgb, v = vec3(0); if (uHasVol > 0.) { for (int x = -1; x <= 2; x++) for (int y = -1; y <= 2; y++) v += texture(uVol, uv + (vec2(x, y) - .5) * uPx * 2.).rgb; v /= 16.; }
+    vec3 c = min(texture(uTex, uv).rgb, vec3(40)), v = vec3(0); if (uHasVol > 0.) { for (int x = -1; x <= 2; x++) for (int y = -1; y <= 2; y++) v += texture(uVol, uv + (vec2(x, y) - .5) * uPx * 2.).rgb; v /= 16.; }
     c += v + texture(uBloom, uv).rgb * .16; float night = uGrade.x, dusk = uGrade.y, rain = uGrade.z; c = film(c * mix(.82, 1.25, night)); c = pow(c, vec3(1. / 2.2));
     float l = dot(c, vec3(.2126, .7152, .0722)); vec3 sh = mix(vec3(.96, 1.0, 1.06), mix(vec3(.90, .92, 1.16), vec3(.92, 1.0, 1.08), night), max(night, dusk)), hi = mix(vec3(1.04, 1.01, .95), mix(vec3(1.12, 1.0, .86), vec3(1.07, 1.0, .92), night), max(night, dusk));
     c *= mix(sh, hi, smoothstep(.12, .72, l)); c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, mix(1.16, .82, rain)); c = mix(c, c * c * (3. - 2. * c), .32);

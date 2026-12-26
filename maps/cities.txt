@@ -1,2 +1,5 @@
-dhanmondi|DHANMONDI AND MOHAMMADPUR
-kuril|KURIL AND BASHUNDHARA
+# file | title | city | number plates | where the Supra waits
+dhanmondi|DHANMONDI AND MOHAMMADPUR|DHAKA|Dhaka Metro|by the lake
+kuril|KURIL AND BASHUNDHARA|DHAKA|Dhaka Metro|by the lake
+chattogram|CHATTOGRAM: GEC AND TIGER PASS|CHATTOGRAM|Chatta Metro|by the pond
+sylhet|SYLHET: ZINDABAZAR AND THE SURMA|SYLHET|Sylhet Metro|by the river

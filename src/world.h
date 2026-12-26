@@ -46,7 +46,7 @@ const V3 LIGHTHOUSE(668, 0, 668);
 
 Zone zoneOf(int bx, int bz);
 struct MapInfo {
-    std::string file, title;  // an empty file means Port Calder
+    std::string file, title, city, plate, waterside;  // an empty file means Port Calder
 };
 extern std::vector<MapInfo> maps;
 extern int mapNow;
