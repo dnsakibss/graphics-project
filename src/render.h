@@ -40,10 +40,12 @@ struct Light {
     V3 sun, amb, sky, horizon, dir;
     float night, day;
 };
+enum Pass { PASS_MAIN, PASS_SHADOW, PASS_MIRROR };
 struct ScenePasses {  // what main.cpp draws for each pass
     void (*sky)(const Light &);
-    void (*ground)(const Light &);
-    void (*solids)(const View &, bool shadow);
+    void (*ground)(const View &, bool counting);
+    void (*marks)(const Light &);  // flat things painted on the ground
+    void (*solids)(const View &, Pass);
     void (*glows)(const Light &);
 };
 enum Quality { Q_FULL, Q_FAST, Q_CLASSIC };
@@ -55,7 +57,9 @@ int addBatch(const std::vector<Inst> &base, const std::vector<Inst> &detail, flo
 void setDetail(int batch, const std::vector<Inst> &detail);  // replaces the small parts later on
 void clearBatches();
 int instanceCount();
-void drawBatches(const View &v, float detailDist);
+void gpuTimer(bool begin);  // around everything drawn in a frame
+void screenSync(bool on);  // wait for the monitor before showing a frame
+float gpuMs();              // what the graphics chip needed for it, 0 if unknown
 void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
                   const ScenePasses &p);
 void useTex(GLuint id);                                  // 0 means untextured

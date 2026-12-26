@@ -223,8 +223,9 @@ static void controls(float x, float y, float s) {
                                  {"R / V", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},
                                   {"T", "Skip ahead two hours"},
+                                 {"F3 / L", "Show fps / 60 fps limit on or off"},
                                  {"P or Esc", "Pause"}};
-    for (int i = 0; i < 15; i++) {
+    for (int i = 0; i < 16; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
@@ -312,6 +313,7 @@ static void gunList(float W, float H) {
     text(W / 2, top - 5 * row - 36, 14, "Press 1 to 5 to buy, E to leave", TEAL, 1, 1);
 }
 bool hudOff;
+std::string speedText;
 void drawHud(int w, int h, bool bigMap) {
     if (hudOff) return;
     glMatrixMode(GL_PROJECTION);
@@ -506,11 +508,15 @@ void drawHud(int w, int h, bool bigMap) {
         rect(0, 0, W, H, V3(.03f, .08f, .11f), .82f);
         text(W / 2, H - 130, 40, "PAUSED", AMBER, 1, 1);
         controls(W / 2 - 60, H - 180, 14.5f);
-        text(W / 2, 80, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
+        text(W / 2, 62, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
-        rect(W - 474, H - 571, 458, 409, V3(.04f, .07f, .09f), .72f);
+        rect(W - 474, H - 596, 458, 434, V3(.04f, .07f, .09f), .72f);
         controls(W - 330, H - 190, 12.5f);
+    }
+    if (!speedText.empty()) {
+        rect(W / 2 - 175, H - 34, 350, 26, V3(.04f, .07f, .09f), .72f);
+        text(W / 2, H - 27, 13, speedText.c_str(), CREAM, 1, 1);
     }
     glDisable(GL_LINE_SMOOTH);
 }

@@ -213,8 +213,9 @@ static void carPhysics(Car &c, float dt) {
         if (vn >= 0) continue;
         c.vx -= n.x * vn * 1.3f;
         c.vz -= n.z * vn * 1.3f;
-        c.vx *= .97f;
-        c.vz *= .97f;
+        float rub = std::pow(.97f, dt * 60);  // the same scrape at any frame rate
+        c.vx *= rub;
+        c.vz *= rub;
         c.spin += clampf((f.x * n.z - f.z * n.x) * e * vn * .07f, -2, 2);
         if (vn < -5) {
             sfxAt(S_CRASH, c.x, c.z, -vn * .07f);

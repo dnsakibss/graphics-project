@@ -77,6 +77,7 @@ struct Sign {
 void drawSign(const Sign &s, float dist, float night);
 extern GLuint lampList, signalList;
 void drawSea(float t);
+void drawShallows();  // see-through, so not one of the counted ground layers
 void drawGround(const View &v);
 void drawShadowsStatic(const View &v, V3 sun);  // flattened silhouettes for the stencil
 void drawBuildings(const View &v, float night);

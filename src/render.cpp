@@ -1,4 +1,5 @@
 #include "render.h"
+#include <algorithm>
 #include <cstddef>
 #ifndef __APPLE__
 #include <GL/freeglut.h>
@@ -43,7 +44,11 @@ static void dropBuffer(GLuint) {}
 bool initRenderer() {
     return false;
 }
-void drawBatches(const View &, float) {}
+void gpuTimer(bool) {}
+float gpuMs() {
+    return 0;
+}
+void screenSync(bool) {}
 void renderModern(const Light &, const View &, float, int, int, float, float, const ScenePasses &) {}
 void useTex(GLuint id) {
     if (id) {
@@ -95,7 +100,9 @@ typedef std::ptrdiff_t GxSize;
                                                            GLint, GLenum, GLenum, const void *))                       \
                                                             X(void, TexSubImage3D,                                     \
                                                               (GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei,   \
-                                                               GLsizei, GLenum, GLenum, const void *))
+                                                               GLsizei, GLenum, GLenum, const void *))                 \
+    X(void, GenQueries, (GLsizei, GLuint *)) X(void, BeginQuery, (GLenum, GLuint)) X(void, EndQuery, (GLenum))         \
+    X(void, GetQueryObjectuiv, (GLuint, GLenum, GLuint *))
 #define X(r, n, a)                \
     typedef r(APIENTRY *Fn##n) a; \
     static Fn##n gx##n;
@@ -113,8 +120,13 @@ enum {
     DEP = 0x8D00,
     TEX0 = 0x84C0,
     ARR = 0x8C1A,
-    RGBA16F_ = 0x881A,
     D24 = 0x81A6,
+    D24S8 = 0x88F0,
+    DS_FMT = 0x84F9,
+    DS_TYPE = 0x84FA,
+    DS_ATT = 0x821A,
+    HDR32 = 0x8C3A,  // 11 + 11 + 10 bit floats: half the memory traffic of four 16 bit ones
+    TIMER = 0x88BF,
     CMPMODE = 0x884C,
     CMPREF = 0x884E,
     CMPFUNC = 0x884D,
@@ -137,7 +149,7 @@ struct Prog {
         return l;
     }
 };
-static Prog pLit, pInst, pFx, pDepth, pDepthI, pVol, pDown, pUp, pGrade, pFxaa;
+static Prog pLit, pGround, pInst, pFx, pDepth, pDepthI, pVol, pVolBlur, pDown, pUp, pGrade, pFxaa;
 static bool buildOk = true;
 static GLuint compile(GLenum type, const std::string &src, const char *name) {
     GLuint s = gxCreateShader(type);
@@ -408,7 +420,7 @@ static GLuint makeTex(int w, int h, GLenum in, GLenum fmt, GLenum type, GLenum f
 static void drop(Target &t) {
     if (t.fb) {
         gxDeleteFramebuffers(1, &t.fb);
-        glDeleteTextures(1, &t.color);
+        if (t.color) glDeleteTextures(1, &t.color);
         if (t.depth) glDeleteTextures(1, &t.depth);
     }
     t = Target();
@@ -417,12 +429,12 @@ static bool make(Target &t, int w, int h, bool hdr, bool depth) {
     drop(t);
     t.w = std::max(1, w);
     t.h = std::max(1, h);
-    t.color = makeTex(t.w, t.h, hdr ? RGBA16F_ : GL_RGBA8, GL_RGBA, hdr ? HALF_ : GL_UNSIGNED_BYTE, GL_LINEAR);
-    if (depth) t.depth = makeTex(t.w, t.h, D24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, GL_NEAREST);
+    t.color = makeTex(t.w, t.h, hdr ? HDR32 : GL_RGBA8, hdr ? GL_RGB : GL_RGBA, hdr ? HALF_ : GL_UNSIGNED_BYTE, GL_LINEAR);
+    if (depth) t.depth = makeTex(t.w, t.h, D24S8, DS_FMT, DS_TYPE, GL_NEAREST);
     gxGenFramebuffers(1, &t.fb);
     gxBindFramebuffer(FB, t.fb);
     gxFramebufferTexture2D(FB, COL0, GL_TEXTURE_2D, t.color, 0);
-    if (depth) gxFramebufferTexture2D(FB, DEP, GL_TEXTURE_2D, t.depth, 0);
+    if (depth) gxFramebufferTexture2D(FB, DS_ATT, GL_TEXTURE_2D, t.depth, 0);
     bool ok = gxCheckFramebufferStatus(FB) == FBOK;
     gxBindFramebuffer(FB, 0);
     return ok;
@@ -448,11 +460,11 @@ static bool targets(int w, int h) {
     shadowT.depth = makeTex(S, S, D24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, CMPMODE, CMPREF);
     glTexParameteri(GL_TEXTURE_2D, CMPFUNC, GL_LEQUAL);
-    shadowT.color = makeTex(S, S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     gxGenFramebuffers(1, &shadowT.fb);
     gxBindFramebuffer(FB, shadowT.fb);
-    gxFramebufferTexture2D(FB, COL0, GL_TEXTURE_2D, shadowT.color, 0);
     gxFramebufferTexture2D(FB, DEP, GL_TEXTURE_2D, shadowT.depth, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
     ok = ok && gxCheckFramebufferStatus(FB) == FBOK;
     gxBindFramebuffer(FB, 0);
     return ok;
@@ -469,11 +481,13 @@ bool initRenderer() {
 #undef X
     std::string C = GLSL_COMMON, D = "#version 330 compatibility\n";
     pLit = program(C + VS_LIST, C + FS_LIT, "lit");
+    pGround = program(C + VS_LIST, C + "#define GROUND\n" + FS_LIT, "ground");
     pInst = program(C + VS_INST, C + FS_INST, "buildings");
     pFx = program(C + VS_LIST, C + FS_FX, "fx");
-    pDepth = program(D + "void main() { gl_Position = ftransform(); }\n", FS_DEPTH, "depth");
+    pDepth = program(D + "invariant gl_Position; void main() { gl_Position = gl_ProjectionMatrix * (gl_ModelViewMatrix * gl_Vertex); }\n", FS_DEPTH, "depth");
     pDepthI = program(C + VS_INST, FS_DEPTH, "building depth");
     pVol = program(VS_FULL, C + FS_VOL, "volumetric");
+    pVolBlur = program(VS_FULL, FS_VOLBLUR, "volumetric blur");
     pDown = program(VS_FULL, FS_DOWN, "bloom down");
     pUp = program(VS_FULL, FS_UP, "bloom up");
     pGrade = program(VS_FULL, FS_GRADE, "grade");
@@ -619,21 +633,27 @@ void lit(bool local) {
     gxUseProgram(pLit.id);
     gxUniform1i(pLit.u("uLocal"), local);
 }
-void drawBatches(const View &v, float dd) {
+static void drawBatches(const View &v, float dd, bool depth) {
     if (instDirty) {
         gxBindBuffer(ABUF, instVbo);
         gxBufferData(ABUF, insts.size() * sizeof(Inst), insts.empty() ? 0 : &insts[0], STATIC);
         instDirty = false;
     }
-    Prog &p = depthOnly ? pDepthI : pInst;
+    static std::vector<std::pair<float, int> > order;  // nearest first, so what is hidden is never shaded
+    order.clear();
+    for (size_t i = 0; i < batches.size(); i++) {
+        const Batch &b = batches[i];
+        if (visible(v, b.x, b.z, b.r)) order.push_back(std::make_pair(dist2d(b.x, b.z, v.eye.x, v.eye.z) - b.r, (int)i));
+    }
+    std::sort(order.begin(), order.end());
+    Prog &p = depth ? pDepthI : pInst;
     gxUseProgram(p.id);
     gxUniformMatrix4fv(p.u("uVP"), 1, 0, mVP.m);
     gxBindVertexArray(vao);
     gxBindBuffer(ABUF, instVbo);
-    for (size_t i = 0; i < batches.size(); i++) {
-        Batch &b = batches[i];
-        if (!visible(v, b.x, b.z, b.r)) continue;
-        bool close = dist2d(b.x, b.z, v.eye.x, v.eye.z) - b.r < dd;
+    for (size_t i = 0; i < order.size(); i++) {
+        Batch &b = batches[order[i].second];
+        bool close = order[i].first < dd;
         int n = b.nb + (close ? b.nd : 0);
         size_t o = b.base * sizeof(Inst);
         for (int k = 0; k < 3; k++) gxVertexAttribPointer(2 + k, 4, GL_FLOAT, 0, sizeof(Inst), (void *)(o + k * 16));
@@ -670,6 +690,29 @@ static void setView(const M4 &V) {
     glMatrixMode(GL_MODELVIEW);
     glLoadMatrixf(mV.m);
 }
+// The ground is painted in layers that lie on top of each other. The first round only counts them in the stencil. The
+// second counts down again and shades just the last layer, so the costly street shader runs once per pixel.
+static void groundPass(const Light &L, const View &v, const ScenePasses &p) {
+    glEnable(GL_STENCIL_TEST);
+    glColorMask(0, 0, 0, 0);
+    glDepthMask(0);
+    glDepthFunc(GL_LESS);
+    glStencilFunc(GL_ALWAYS, 0, 255);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+    gxUseProgram(pDepth.id);
+    p.ground(v, true);
+    glColorMask(1, 1, 1, 1);
+    glDepthMask(1);
+    glStencilFunc(GL_EQUAL, 1, 255);
+    glStencilOp(GL_DECR, GL_KEEP, GL_KEEP);
+    common(pGround);
+    p.ground(v, false);
+    glDepthFunc(GL_ALWAYS);
+    glStencilFunc(GL_NOTEQUAL, 0, 255);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    p.marks(L);
+    glDisable(GL_STENCIL_TEST);
+}
 static void worldPass(const Light &L, const View &v, const ScenePasses &p, bool mirror) {
     common(pInst);
     common(pLit);
@@ -679,19 +722,69 @@ static void worldPass(const Light &L, const View &v, const ScenePasses &p, bool 
     glDisable(GL_CULL_FACE);
     glDepthMask(1);
     glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClearStencil(0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     p.sky(L);
     glEnable(GL_DEPTH_TEST);
-    if (!mirror) {
-        glDepthFunc(GL_ALWAYS);
-        p.ground(L);
+    glDisable(GL_BLEND);
+    glDepthMask(1);
+    glDepthFunc(GL_LEQUAL);
+    float detail = mirror ? 0 : quality == Q_FULL ? 170 : 90;
+    if (!mirror) {  // depth of the buildings first: walls and streets behind them cost nothing after this
+        glColorMask(0, 0, 0, 0);
+        drawBatches(v, 0, true);
+        glColorMask(1, 1, 1, 1);
+        groundPass(L, v, p);
     }
     glDepthMask(1);
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_BLEND);
-    drawBatches(v, mirror ? 0 : (quality == Q_FULL ? 170 : 90));
-    p.solids(v, false);
+    drawBatches(v, detail, false);
+    p.solids(v, mirror ? PASS_MIRROR : PASS_MAIN);
     p.glows(L);
+}
+// Rows of the mirror image that a floor can show: only those below the horizon, and a little more for the ripples.
+static int mirrorRows(const View &v, float fovDeg, int h) {
+    float y = -std::tan(std::asin(clampf(v.fwd.y, -.99f, .99f))) / std::tan(fovDeg * PI / 360);
+    return (int)clampf((y * .5f + .5f + .06f) * h + 24, 0, (float)h);
+}
+
+// ---------- time the graphics chip needs per frame ----------
+static GLuint timers[4];
+static int timerAt;
+static bool timerOn;
+static float timerMs;
+void gpuTimer(bool begin) {
+    if (!emptyVao) return;
+    if (!timers[0]) gxGenQueries(4, timers);
+    if (begin) {
+        GLuint ready = 0, ns = 0, t = timers[timerAt % 4];
+        if (timerAt >= 4) {
+            gxGetQueryObjectuiv(t, 0x8867, &ready);
+            if (!ready) return;  // still busy, skip this frame rather than wait
+            gxGetQueryObjectuiv(t, 0x8866, &ns);
+            timerMs = timerMs > 0 ? mix(timerMs, ns * 1e-6f, .1f) : ns * 1e-6f;
+        }
+        gxBeginQuery(TIMER, t);
+        timerOn = true;
+    } else if (timerOn) {
+        gxEndQuery(TIMER);
+        timerOn = false;
+        timerAt++;
+    }
+}
+float gpuMs() {
+    return timerMs;
+}
+void screenSync(bool on) {
+#ifdef _WIN32
+    typedef BOOL(APIENTRY * Fn)(int);
+    Fn f = (Fn)(void *)glutGetProcAddress("wglSwapIntervalEXT");
+#else
+    typedef int (*Fn)(int);
+    Fn f = (Fn)glutGetProcAddress("glXSwapIntervalMESA");
+#endif
+    if (f) f(on ? 1 : 0);
 }
 void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
                   const ScenePasses &p) {
@@ -737,9 +830,9 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     sv.fwd = V3(0, -1, 0);
     sv.fogEnd = 230;
     common(pDepthI);
-    drawBatches(sv, 60);
+    drawBatches(sv, 60, true);
     lit(false);
-    p.solids(sv, true);
+    p.solids(sv, PASS_SHADOW);
     glDisable(GL_POLYGON_OFFSET_FILL);
     depthOnly = false;
     bindTex(1, ARR, texAlb);
@@ -755,7 +848,14 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     setView(mul(view, flip));
     gxBindFramebuffer(FB, refl.fb);
     glViewport(0, 0, refl.w, refl.h);
-    worldPass(L, v, p, true);
+    glClearColor(fl->horizon.x, fl->horizon.y, fl->horizon.z, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (int rows = mirrorRows(v, fovDeg, refl.h)) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, 0, refl.w, rows);
+        worldPass(L, v, p, true);
+        glDisable(GL_SCISSOR_TEST);
+    }
     glBindTexture(GL_TEXTURE_2D, refl.color);
     gxGenerateMipmap(GL_TEXTURE_2D);
     fPass = 0;
@@ -798,16 +898,19 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
         gxUniform2f(pUp.u("uPx"), 1.f / bloom[i].w, 1.f / bloom[i].h);
         tri();
     }
+    if (dv) {  // the light beams, smoothed, join the glow
+        full(pVolBlur, bloom[0]);
+        glBindTexture(GL_TEXTURE_2D, vol.color);
+        gxUniform1i(pVolBlur.u("uTex"), 0);
+        gxUniform2f(pVolBlur.u("uPx"), 1.f / vol.w, 1.f / vol.h);
+        tri();
+    }
     glDisable(GL_BLEND);
     full(pGrade, ldr);
     glBindTexture(GL_TEXTURE_2D, scene.color);
     bindTex(6, GL_TEXTURE_2D, bloom[0].color);
-    bindTex(7, GL_TEXTURE_2D, vol.color);
     gxUniform1i(pGrade.u("uTex"), 0);
     gxUniform1i(pGrade.u("uBloom"), 6);
-    gxUniform1i(pGrade.u("uVol"), 7);
-    gxUniform1f(pGrade.u("uHasVol"), dv);
-    gxUniform2f(pGrade.u("uPx"), 1.f / vol.w, 1.f / vol.h);
     gxUniform1f(pGrade.u("uTime"), std::fmod(time, 10.f));
     float dusk = (1 - L.night) * (1 - L.day);
     gxUniform3f(pGrade.u("uGrade"), L.night, clampf(dusk * 3, 0, 1), rain);
