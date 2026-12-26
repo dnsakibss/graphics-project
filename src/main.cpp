@@ -322,6 +322,16 @@ static void groundGlow(V3 c, V3 f, float len_, float wid) {
     glTexCoord2f(0, 1);
     glVertex3f(e.x, .15f, e.z);
 }
+static float beamShare(const Car &c) {  // in a queue the beams overlap, so each one adds less
+    V3 f = fwdOf(c.yaw);
+    float x = c.x + f.x * 14, z = c.z + f.z * 14, sum = 1;
+    for (const Car &o : G.cars) {
+        if (&o == &c || !o.active || std::fabs(o.x - c.x) > 60 || std::fabs(o.z - c.z) > 60 || !lampsOn(o)) continue;
+        V3 g = fwdOf(o.yaw);
+        sum += .75f * clampf(1.6f - dist2d(x, z, o.x + g.x * 14, o.z + g.z * 14) / 16, 0, 1);
+    }
+    return 1 / sum;
+}
 static void drawGroundLight(const Light &L) {
     float black[4] = {0, 0, 0, 1}, fog[4];
     glGetFloatv(GL_FOG_COLOR, fog);
@@ -353,7 +363,7 @@ static void drawGroundLight(const Light &L) {
     if (L.night > .1f)
         for (const Car &c : G.cars)
             if (c.active && lampsOn(c) && c.y < .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 260)
-                drawBeam(c, L.night * (quality == Q_CLASSIC ? .50f : .14f), .15f);
+                drawBeam(c, L.night * beamShare(c) * (quality == Q_CLASSIC ? .50f : .14f), .15f);
     useTex(tex[T_GLOW]);
     if (G.goal.on && G.mode == M_PLAY && G.goal.targetCar < 0) {
         float r = 4.2f + .3f * std::sin(G.time * 4);
@@ -401,7 +411,7 @@ static void drawTransparent(const Light &L) {
     if (L.night > .1f)  // on flyovers the light has to follow the deck
         for (const Car &c : G.cars)
             if (c.active && lampsOn(c) && c.y >= .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 160)
-                drawBeam(c, L.night * (quality == Q_CLASSIC ? .50f : .06f), .10f);
+                drawBeam(c, L.night * beamShare(c) * (quality == Q_CLASSIC ? .50f : .06f), .10f);
     useTex(0);
     if (G.goal.on && G.mode == M_PLAY) {
         V3 p = G.goal.pos;
