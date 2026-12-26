@@ -1,3 +1,4 @@
+#include "people.h"
 #include "render.h"
 GLuint tex[T_COUNT];
 static GLuint limbList, ballList, torsoList, treeList[3];
@@ -453,6 +454,7 @@ void drawTree(int k) {
 void initGfx() {
     makeTextures();
     initCars();
+    initPeople();
     buildPeople();
     buildTrees();
 }

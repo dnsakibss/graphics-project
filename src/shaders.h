@@ -38,7 +38,7 @@ void main() { vec4 v = gl_ModelViewMatrix * gl_Vertex; vP = (uInvView * v).xyz; 
 static const char *FS_DEPTH = "#version 330 compatibility\nvoid main() {}\n";
 
 static const char *FS_LIT = R"(
-in vec3 vP, vO, vN, vON; in vec4 vC; in float vM; uniform int uLocal; layout(location = 0) out vec4 o;
+in vec3 vP, vO, vN, vON; in vec4 vC; in float vM; in vec2 vT; uniform sampler2D uTex; uniform int uLocal; layout(location = 0) out vec4 o;
 void main() {
     int m = int(vM + .5); vec3 N = normalize(vN), p = vP, a = pow(vC.rgb, vec3(2.2)), t; float r = .75, ao = 1., h, metal = 0., al = vC.a; vec3 em = vec3(0); bool ground = false; float mir = 0.;
     vec3 tp = uLocal == 1 ? vO : p; vec3 tn = uLocal == 1 ? normalize(vON) : N, b = tn; float rr;
@@ -55,6 +55,7 @@ void main() {
     else if (m == 11) r = .85;
     else if (m == 12) { layer(0, 2.2, tp, b, 1., t, r, ao, h); a *= t * 1.6; N = b; }
     else if (m == 13) { layer(7, 5., tp, b, .5, t, r, ao, h); a *= t * 1.25; N = b; }
+    else if (m == 30) { vec4 x = texture(uTex, vec2((vM - 30.) / .45, vT.y)); if (x.a < .45) discard; a *= pow(x.rgb, vec3(2.2)); r = mix(vC.a, .9, smoothstep(.25, .6, dot(x.rgb, vec3(.333)))); al = 1.; }
     else if (m == 14) { em = a * (1. + 7. * uNight); }
     else if (m == 15) { r = .22; metal = .9; }
     else if (m == 19) { float dust = (1. - smoothstep(.20, .62, tp.y)) * (.35 + .5 * vn(tp.xz * 3. + tp.y * 5.)); a = mix(a, vec3(.26, .22, .17), dust * .22); r = mix(.15, .6, dust * .4); metal = .45; }

@@ -82,6 +82,8 @@
 		<Unit filename="src/hud.cpp" />
 		<Unit filename="src/hud.h" />
 		<Unit filename="src/main.cpp" />
+		<Unit filename="src/people.cpp" />
+		<Unit filename="src/people.h" />
 		<Unit filename="src/render.cpp" />
 		<Unit filename="src/render.h" />
 		<Unit filename="src/shaders.h" />

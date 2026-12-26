@@ -53,6 +53,11 @@ static Look randomLook() {
         l.skin = mix(V3(.42f, .28f, .19f), V3(.70f, .50f, .36f), rng.f());
         l.hair = rng.f() < .1f ? V3(.55f, .54f, .52f) : V3(.07f, .05f, .05f);
     }
+    static Rng dress(77);  // its own numbers, so that the traffic stays the same
+    if (havePeople()) {
+        int men = firstWoman(), all = peopleCount();
+        l.body = all > men && dress.f() < .36f ? men + dress.i(all - men) : men > 1 ? 1 + dress.i(men - 1) : 0;
+    }
     return l;
 }
 
@@ -699,6 +704,12 @@ static void pedNext(Ped &p) {
     p.nc = alongX ? MX[p.c] : MZ[p.c];
     p.state = PED_WAIT;
 }
+static void freshGait(Ped &p) {
+    p.gait = Gait();
+    p.gait.cycle = p.phase / 6.1f;
+    p.gait.clock = p.phase * 7;
+    if (p.phase > 5.2f) p.gait.act = ACT_PHONE;
+}
 static void knock(Ped &p, float vx, float vz, float up) {
     if (p.state != PED_DOWN) sfxAt(S_THUD, p.x, p.z, .9f);
     if (p.state == PED_DOWN && p.fall > .5f) return;
@@ -708,6 +719,38 @@ static void knock(Ped &p, float vx, float vz, float up) {
     p.vz = vz;
     p.vy = up;
     p.y = std::max(p.y, .05f);
+    if (havePeople()) {
+        fallGait(p.gait, p.look, V3(p.x, .13f, p.z), p.yaw, V3(vx, up, vz), rng.range(-3, 3));
+        p.timer = rng.range(3.2f, 5);
+    }
+}
+// Cars push whoever lies in their way.
+static void shove(Gait &g) {
+    V3 m = ragMiddle(g);
+    for (const Car &c : G.cars) {
+        if (!c.active || std::fabs(c.x - m.x) > 6 || std::fabs(c.z - m.z) > 6) continue;
+        V3 f = fwdOf(c.yaw), r = rightOf(c.yaw);
+        const CarSpec &s = SPEC[c.type];
+        for (int i = 0; i < 15; i++) {
+            V3 &p = g.pt[i];
+            float dx = p.x - c.x, dz = p.z - c.z, a = dx * f.x + dz * f.z, b = dx * r.x + dz * r.z, L = s.halfL + .08f,
+                  W = s.halfW + .08f;
+            bool cabin = std::fabs(a) < L * .55f;
+            float top = c.y + s.height * (cabin ? 1.02f : .66f);
+            if (std::fabs(a) > L || std::fabs(b) > W || p.y > top || p.y < c.y + .18f) continue;
+            float oa = L - std::fabs(a), ob = W - std::fabs(b), oy = top - p.y;
+            if (oy < std::min(oa, ob)) {
+                p.y = top;
+                g.was[i].y = std::max(g.was[i].y, top - .01f);  // rolls over the bonnet
+                g.was[i].x += (p.x - g.was[i].x - c.vx / 120) * .25f;
+                g.was[i].z += (p.z - g.was[i].z - c.vz / 120) * .25f;
+                continue;
+            }
+            V3 n = oa < ob ? f * (a > 0 ? 1.f : -1.f) : r * (b > 0 ? 1.f : -1.f);
+            p = p + n * std::min(oa, ob);
+            g.was[i] = p - V3(c.vx, 0, c.vz) * (1 / 120.f);
+        }
+    }
 }
 static void scare(float x, float z, float r) {
     for (Ped &p : G.peds)
@@ -721,6 +764,7 @@ static void updatePeds(float dt) {
     const Player &pl = G.pl;
     for (Ped &p : G.peds) {
         if (!p.active) continue;
+        float faced = p.yaw;
         if (dist2d(p.x, p.z, pl.x, pl.z) > 165) {
             p.active = false;
             continue;
@@ -770,6 +814,19 @@ static void updatePeds(float dt) {
                     }
                 }
             }
+        } else if (p.gait.down) {
+            shove(p.gait);
+            ragStep(p.gait, dt);
+            V3 m = ragMiddle(p.gait);
+            p.x = m.x;
+            p.z = m.z;
+            p.y = 0;
+            p.timer -= dt;
+            if (p.timer <= 0) {
+                p.yaw = faced = riseGait(p.gait, V3(p.x, .13f, p.z));
+                p.state = PED_FLEE;
+                p.timer = 7;
+            }
         } else {
             p.x += p.vx * dt;
             p.z += p.vz * dt;
@@ -792,7 +849,25 @@ static void updatePeds(float dt) {
         }
         if (p.state != PED_DOWN) {
             p.fall = std::max(0.f, p.fall - dt * 1.6f);
-            if (p.fall > .1f) sp = 0;
+            if (p.fall > .1f || p.gait.up > .05f) sp = 0;
+            if (p.gait.up > .05f) p.yaw = faced;
+            float turned = wrapPi(p.yaw - faced) / std::max(dt, 1e-4f), was = p.gait.speed;
+            moveGait(p.gait, p.look, sp, dt);
+            if (havePeople()) sp = p.gait.speed;  // the feet decide, so they never slide
+            p.gait.bank += (clampf(-turned * sp * .03f, -.16f, .16f) - p.gait.bank) * std::min(1.f, 6 * dt);
+            p.gait.lean += (clampf((sp - was) / std::max(dt, 1e-4f) * .03f, -.12f, .16f) - p.gait.lean) * std::min(1.f, 6 * dt);
+            for (const Ped &q : G.peds) {  // room for each other
+                float dx = p.x - q.x, dz = p.z - q.z, d2 = dx * dx + dz * dz;
+                if (&q == &p || !q.active || q.state == PED_DOWN || d2 > .36f || d2 < 1e-5f) continue;
+                float d = std::sqrt(d2);
+                p.x += dx / d * (.6f - d) * 3 * dt;
+                p.z += dz / d * (.6f - d) * 3 * dt;
+            }
+            if (pl.car < 0 && !pl.gait.down && dist2d(p.x, p.z, pl.x, pl.z) < .55f) {
+                float dx = p.x - pl.x, dz = p.z - pl.z, d = std::max(.05f, std::sqrt(dx * dx + dz * dz));
+                p.x += dx / d * (.55f - d);
+                p.z += dz / d * (.55f - d);
+            }
             V3 f = fwdOf(p.yaw);
             p.x += f.x * sp * dt;
             p.z += f.z * sp * dt;
@@ -898,6 +973,7 @@ static void cityWalkers() {
         p.z = q.z;
         p.pace = rng.range(1.0f, 1.7f);
         p.phase = rng.f() * 6;
+        freshGait(p);
         size_t k = 0;
         while (k < G.peds.size() && G.peds[k].active) k++;
         if (k == G.peds.size())
@@ -984,6 +1060,7 @@ static void populate() {
             p.nc = rng.f() < .5f ? (c + 1) % 4 : c;
             p.pace = rng.range(1.1f, 1.8f);
             p.phase = rng.f() * 6;
+            freshGait(p);
             size_t k = 0;
             while (k < G.peds.size() && G.peds[k].active) k++;
             if (k == G.peds.size())
@@ -1445,6 +1522,22 @@ static int nearestCar(float r) {
     }
     return b;
 }
+static void fallen(float dt) {
+    Player &p = G.pl;
+    shove(p.gait);
+    ragStep(p.gait, dt);
+    V3 m = ragMiddle(p.gait);
+    p.x = m.x;
+    p.z = m.z;
+    p.y = groundH(p.x, p.z, m.y);
+}
+static void knockPlayer(float vx, float vz, float up, float secs) {
+    Player &p = G.pl;
+    if (!havePeople() || p.car >= 0 || p.gait.down) return;
+    fallGait(p.gait, p.look, V3(p.x, p.y + .12f, p.z), p.yaw, V3(vx, up, vz), rng.range(-2, 2));
+    p.downFor = secs;
+    p.vx = p.vz = p.vy = 0;
+}
 static void hurt(float h) {
     G.pl.health -= h;
     G.pl.hurtAgo = 0;
@@ -1539,12 +1632,44 @@ static void respawn(V3 at, const char *why) {
         if (c.active && (c.ai == AI_PATROL || dist2d(c.x, c.z, p.x, p.z) < 5) && !c.keep) c.active = false;
     G.mode = M_PLAY;
 }
+// Everything about how the player's body follows what the player does.
+static void animatePlayer(float run, float faced, bool stand, float dt) {
+    Player &p = G.pl;
+    Gait &g = p.gait;
+    float turned = wrapPi(p.yaw - faced) / std::max(dt, 1e-4f), off = run > .4f ? wrapPi(std::atan2(p.vx, p.vz) - p.yaw) : 0, was = g.speed;
+    bool back = std::fabs(off) > 1.75f;
+    if (back) off = wrapPi(off + PI);
+    if (p.aim <= 0) {
+        back = false;
+        off = 0;
+    }
+    g.act = ACT_FREE;
+    moveGait(g, p.look, back ? -run : run, dt);
+    float e = std::min(1.f, 8 * dt), push = (std::fabs(g.speed) - std::fabs(was)) / std::max(dt, 1e-4f);
+    g.twist += (clampf(off, -1.2f, 1.2f) - g.twist) * e;
+    g.lean += (clampf(push * .022f + run * .008f, -.16f, .22f) - g.lean) * e;
+    g.bank += (clampf(-turned * run * .011f, -.24f, .24f) - g.bank) * e;
+    g.air += ((stand ? 0.f : 1.f) - g.air) * std::min(1.f, (stand ? 14 : 9) * dt);
+    g.aim += ((p.aim > 0 ? 1.f : 0.f) - g.aim) * std::min(1.f, 16 * dt);
+    if (g.aim < .01f) g.aim = 0;
+    if (g.air < .01f) g.air = 0;
+    g.pitch = -G.camPitch + .10f;
+    float look = run < .5f && p.aim <= 0 ? clampf(wrapPi(G.camYaw - p.yaw), -1.1f, 1.1f) : 0;
+    if (std::fabs(wrapPi(G.camYaw - p.yaw)) > 2.2f) look = 0;
+    g.look += (look - g.look) * std::min(1.f, 4 * dt);
+}
 static void updatePlayer(const Input &in, float dt) {
     Player &p = G.pl;
     p.energy = std::min(100.f, p.energy + 14 * dt);
     p.hurtAgo += dt;
     if (p.hurtAgo > 6) p.health = std::min(100.f, p.health + 6 * dt);
     p.aim = std::max(0.f, p.aim - dt);
+    if (p.gait.down) {  // knocked over: nothing to do but wait
+        fallen(dt);
+        p.downFor -= dt;
+        if (p.downFor <= 0) p.yaw = riseGait(p.gait, V3(p.x, p.y + .12f, p.z));
+        return;
+    }
     bool use = in.use && !prevIn.use;
     if (in.zap && !prevIn.zap) zap();
     if (p.car >= 0) {
@@ -1610,36 +1735,60 @@ static void updatePlayer(const Input &in, float dt) {
         return;
     }
     V3 f = fwdOf(G.camYaw), r = rightOf(G.camYaw), mv = f * in.fwd + r * in.side;
-    float m = len(mv), sp = 0;
-    if (m > .1f) {
+    float m = len(mv), sp = 0, faced = p.yaw;
+    bool stand = p.y <= groundH(p.x, p.z, p.y) + .05f;
+    if (m > .1f && p.gait.up < .25f) {
         mv = mv * (1 / m);
-        float a = std::atan2(mv.x, mv.z);
-        if (p.aim < .9f) p.yaw += wrapPi(a - p.yaw) * std::min(1.f, 12 * dt);
-        sp = in.sprint ? 7.2f : 3.4f;
-        p.x += mv.x * sp * dt;
-        p.z += mv.z * sp * dt;
+        sp = in.sprint && p.aim <= 0 ? 7.2f : p.aim > 0 ? 2.2f : 3.4f;
+    } else
+        mv = V3();
+    if (havePeople()) {  // weight: it takes time to start, to stop and to change direction
+        float dvx = mv.x * sp - p.vx, dvz = mv.z * sp - p.vz, d = std::sqrt(dvx * dvx + dvz * dvz),
+              most = (stand ? (sp > 0 ? 17.f : 22.f) : 4.f) * dt, k = d > most ? most / d : 1;
+        p.vx += dvx * k;
+        p.vz += dvz * k;
+    } else {
+        p.vx = mv.x * sp;
+        p.vz = mv.z * sp;
     }
+    float run = std::sqrt(p.vx * p.vx + p.vz * p.vz);
+    if (p.aim > 0)
+        p.yaw += wrapPi(G.camYaw - p.yaw) * std::min(1.f, 16 * dt);
+    else if (sp > 0)
+        p.yaw = wrapPi(p.yaw + clampf(wrapPi(std::atan2(mv.x, mv.z) - p.yaw) * 14, -11.f, 11.f) * dt);
+    p.x += p.vx * dt;
+    p.z += p.vz * dt;
     float gh = groundH(p.x, p.z, p.y);
     if (gh > p.y + .7f) {
-        p.x -= mv.x * sp * dt;
-        p.z -= mv.z * sp * dt;
+        p.x -= p.vx * dt;
+        p.z -= p.vz * dt;
         gh = groundH(p.x, p.z, p.y);
     }
     if (in.jump && !prevIn.jump && p.y <= gh + .05f) p.vy = 5.2f;
     p.vy -= 14 * dt;
     p.y += p.vy * dt;
+    float drop = p.vy, stepWas = p.gait.cycle;
     if (p.y <= gh) {
         p.y = gh;
         p.vy = 0;
+        if (drop < -3.5f) p.gait.land = clampf(-drop / 8, .3f, 1);
+        if (drop < -11) {
+            hurt((-drop - 11) * 7);
+            knockPlayer(p.vx, p.vz, 1, 1.6f);
+            if (p.gait.down) return;
+        }
     }
-    p.stride += (clampf(sp / 5.2f + (sp > 0 ? .15f : 0), 0, 1.35f) - p.stride) * std::min(1.f, 10 * dt);
+    animatePlayer(run, faced, stand, dt);
+    p.stride += (clampf(run / 5.2f + (run > .3f ? .15f : 0), 0, 1.35f) - p.stride) * std::min(1.f, 10 * dt);
     float before = std::sin(p.phase);
-    p.phase = std::fmod(p.phase + (sp > 0 ? 4.2f + sp * 1.25f : 0) * dt, 2 * PI);
-    if (sp > 0 && p.y <= gh + .05f && before * std::sin(p.phase) < 0) soundPlay(S_STEP, in.sprint ? .55f : .32f);
+    p.phase = std::fmod(p.phase + (run > .3f ? 4.2f + run * 1.25f : 0) * dt, 2 * PI);
+    bool stepped = havePeople() ? std::floor(stepWas * 2) != std::floor(p.gait.cycle * 2) : before * std::sin(p.phase) < 0;
+    if (run > .3f && p.y <= gh + .05f && stepped) soundPlay(S_STEP, in.sprint ? .55f : .32f);
     pushOut(p.x, p.z, .38f, p.y + .3f, 0);
     if (p.y < 1 && isWater(p.x, p.z)) {
-        p.x -= mv.x * sp * dt * 1.05f;
-        p.z -= mv.z * sp * dt * 1.05f;
+        p.x -= p.vx * dt * 1.05f;
+        p.z -= p.vz * dt * 1.05f;
+        p.vx = p.vz = 0;
     }
     for (Car &c : G.cars)
         if (c.active && std::fabs(c.x - p.x) < 5 && std::fabs(c.z - p.z) < 5 && p.y < c.y + 1.3f) {
@@ -1651,6 +1800,8 @@ static void updatePlayer(const Input &in, float dt) {
             if (v > 5 && p.hurtAgo > .7f) {
                 hurt(v * 2.6f);
                 p.vy = 3;
+                knockPlayer(c.vx * .85f, c.vz * .85f, 1.5f + v * .12f, clampf(v * .16f, 1.4f, 3));
+                if (p.gait.down) return;
             }
             if (L - std::fabs(a) < W - std::fabs(b)) {
                 float s = (a > 0 ? 1 : -1) * L - a;
@@ -1770,6 +1921,7 @@ void updateGame(const Input &in, float dt) {
         if (c.active) carPhysics(c, dt);
     carPairs();
     updatePeds(dt);
+    if (G.mode != M_PLAY && G.pl.gait.down) fallen(dt);
     if (G.pl.car >= 0) {
         const Car &c = G.cars[G.pl.car];
         G.pl.x = c.x;
@@ -1781,6 +1933,7 @@ void updateGame(const Input &in, float dt) {
         updateHeat(dt);
         if (G.pl.health <= 0) {
             G.mode = M_DOWN;
+            knockPlayer(G.pl.vx, G.pl.vz, .5f, 9);
             G.modeTime = 0;
         }
         if (G.pl.car >= 0) {

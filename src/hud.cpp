@@ -222,7 +222,9 @@ static void controls(float x, float y, float s) {
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
 }
+bool hudOff;
 void drawHud(int w, int h, bool bigMap) {
+    if (hudOff) return;
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     gluOrtho2D(0, w, 0, h);

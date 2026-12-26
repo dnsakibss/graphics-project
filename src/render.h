@@ -26,6 +26,7 @@ enum Mat {
     MAT_DUSTROAD,
     MAT_DIRT,
     MAT_CLEANPAINT,
+    MAT_PERSON = 30,  // textured: the fraction holds the place across the picture
     MAT_FACADE = 100  // 100 glass tower, 101 concrete, 102 brick, 103 ribbon, 104 rusty shed, 105 shopfront
 };
 inline void material(int m) {
