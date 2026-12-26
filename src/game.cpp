@@ -848,8 +848,8 @@ static void cityTraffic(int traffic, bool cop) {
         int d = e * 2 + (q.oneway ? 0 : rng.i(2)), lane = rng.i(6);
         V3 p = wayPoint(d, d & 1 ? q.len - at : at, laneOffset(d, lane));
         float dd = dist2d(p.x, p.z, pl.x, pl.z);
-        static const int BIG[] = {C_COMPACT, C_SEDAN, C_SEDAN, C_WAGON, C_WAGON, C_SUV, C_CROSS, C_CIVIC, C_LUXURY, C_VAN,
-                                  C_VAN,     C_CNG,   C_CNG,   C_CNG,   C_BUS,   C_BUS, C_PICKUP, C_TAXI, C_RICKSHAW, C_SPORT};
+        static const int BIG[] = {C_COMPACT, C_SEDAN, C_SWIFT, C_WAGON, C_FIT, C_SUV, C_CROSS, C_CIVIC, C_LUXURY, C_VAN,
+                                  C_CRV,     C_CNG,   C_CNG,   C_CNG,   C_BUS,   C_BUS, C_PICKUP, C_TAXI, C_RICKSHAW, C_SPORT};
         static const int SMALL[] = {C_RICKSHAW, C_RICKSHAW, C_RICKSHAW, C_RICKSHAW, C_CNG, C_CNG, C_COMPACT, C_SEDAN,
                                     C_WAGON,    C_CROSS,    C_VAN,      C_CIVIC};
         int type = cop ? C_POLICE : q.rank > 2 ? BIG[rng.i(20)] : SMALL[rng.i(12)];
@@ -940,7 +940,7 @@ static void populate() {
                   dd = dist2d(x, z, pl.x, pl.z);
             if (dd < (cop ? 90 : 60) || dd > 200 || !roadClear(x, z, 11) || (dd < 150 && G.time > 1 && onScreen(x, z)))
                 continue;
-            static const int T[] = {0, 0, 1, 1, 1, 2, 3, 3, 4, 5, 5};
+            static const int T[] = {C_COMPACT, C_SEDAN, C_FIT, C_SWIFT, C_CRV, C_CROSS, C_PICKUP, C_SUV, C_VAN, C_TAXI, C_LUXURY};
             int k = spawnCar(cop ? C_POLICE : T[rng.i(11)], x, z, d * PI / 2, cop ? AI_PATROL : AI_TRAFFIC);
             if (k >= 0) {
                 Car &c = G.cars[k];
@@ -1076,10 +1076,10 @@ static void writeCityMissions() {
         m.steps.push_back(s);
     }
     MISSIONS.push_back(m);
-    m.name = "The White HiAce";
+    m.name = "The White Van";
     m.pay = 1200;
     m.steps = {{S_VAN, at[4].x, at[4].z, "Zap the white van until it stalls, then pull up beside it", "Mitu",
-                "Someone in a white HiAce keeps taking our parcels. Use the stunner, not your bumper.", 0, 0},
+                "Someone in a white Suzuki van keeps taking our parcels. Use the stunner, not your bumper.", 0, 0},
                {S_GOTO, at[9].x, at[9].z, "Drop the parcels outside the traffic police box", "Rafi",
                 "Nine parcels and one very angry parrot.", 0, 1},
                {S_LOSE, GARAGE.x, GARAGE.z, "Lose the patrol", "Mitu",
@@ -1726,7 +1726,7 @@ void newGame() {
         G.pl.z = DEPOT.z - w.dz * 5;
         G.pl.yaw = G.camYaw = std::atan2(w.dx, w.dz);
         int k = spawnCar(C_WAGON, DEPOT.x + w.dx * 5, DEPOT.z + w.dz * 5, G.pl.yaw, AI_PARKED);  // the player's own car
-        G.cars[k].paint = V3(.60f, .62f, .64f);
+        G.cars[k].paint = V3(.64f, .67f, .71f);
         G.cars[k].plate = "Dhaka Metro GA,|26-6327";
         G.cars[k].keep = true;
     }
@@ -2071,7 +2071,7 @@ void showCars() {
         int k = spawnCar(t, G.pl.x + r.x * a + f.x * b, G.pl.z + r.z * a + f.z * b, G.camYaw + PI, AI_PARKED);
         if (t == C_WAGON) {
             G.cars[k].plate = "Dhaka Metro GA,|26-6327";
-            G.cars[k].paint = V3(.60f, .62f, .64f);
+            G.cars[k].paint = V3(.64f, .67f, .71f);
         }
         G.cars[k].occupied = t == C_RICKSHAW || t == C_CNG;
     }

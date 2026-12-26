@@ -67,6 +67,7 @@
 			<Add option="-O2" />
 			<Add option="-Wall" />
 		</Compiler>
+		<Unit filename="src/carmodel.cpp" />
 		<Unit filename="src/cars.cpp" />
 		<Unit filename="src/city.cpp" />
 		<Unit filename="src/city.h" />

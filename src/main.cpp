@@ -220,7 +220,7 @@ static void drawActors(bool shadow, const View &view) {
         placeCar(c);
         V3 pc = c.health <= 0 ? V3(.10f, .10f, .10f) : c.paint;
         lit(true);
-        drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel);
+        drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel, shadow ? 99 : d);
         if (!shadow && d < 34) drawPlates(c.type, c.plate, d);
         if (c.type == C_RICKSHAW || c.type == C_CNG) {  // open vehicles show who is inside
             bool cng = c.type == C_CNG;
@@ -468,6 +468,27 @@ static void drawSkids() {
     }
     glEnd();
 }
+static void drawContact() {  // the soft dark patch under every car, it keeps them on the ground in the shade too
+    glBegin(GL_QUADS);
+    for (const Car &c : G.cars) {
+        if (!c.active || c.type == C_RICKSHAW || !visible(view, c.x, c.z, 4) || dist2d(c.x, c.z, view.eye.x, view.eye.z) > 140) continue;
+        const CarSpec &s = SPEC[c.type];
+        V3 f = fwdOf(c.yaw), r = rightOf(c.yaw), o(c.x, c.y + .025f, c.z);
+        float X[4] = {-s.halfW - .30f, -s.halfW * .72f, s.halfW * .72f, s.halfW + .30f},
+              Z[4] = {-s.halfL - .30f, -s.halfL * .82f, s.halfL * .82f, s.halfL + .30f};
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++) {
+                bool turn = (i == 0) == (j == 0);  // corner patches fold along the diagonal that keeps them round
+                for (int k = 0; k < 4; k++) {
+                    int q = turn ? k : (k + 1) % 4, a = i + (q == 1 || q == 2), b = j + (q > 1);
+                    glColor4f(.01f, .01f, .015f, a % 3 && b % 3 ? .78f : 0.f);
+                    V3 p = o + r * X[a] + f * (Z[b]) + V3(0, -std::sin(c.pitch) * Z[b], 0);
+                    glVertex3f(p.x, p.y, p.z);
+                }
+            }
+    }
+    glEnd();
+}
 static void passGround(const Light &L) {
     glDisable(GL_BLEND);
     drawSea(G.time);
@@ -479,6 +500,7 @@ static void passGround(const Light &L) {
     fx(1, true);
     useTex(0);
     drawSkids();
+    drawContact();
     fx(.42f, true);
     drawGroundLight(L);
 }
@@ -564,6 +586,7 @@ static void renderWorld() {
     glDepthMask(0);
     glEnable(GL_BLEND);
     drawSkids();
+    drawContact();
     drawShadows(L);
     drawGroundLight(L);
     glDisable(GL_BLEND);

@@ -1,6 +1,6 @@
 # Port Calder
 
-An original open-world driving game written in C++ with GLUT and OpenGL. Drive a courier's Toyota Corolla Fielder through real Dhaka streets, or play the first story in the invented harbor city of Port Calder. Every model, texture and sound is made by the code. The only data files are the street maps.
+An original open-world driving game written in C++ with GLUT and OpenGL. Drive a courier's Toyota Corolla Fielder through real Dhaka streets, or play the first story in the invented harbor city of Port Calder. Buildings, people, textures and sounds are made by the code. The data files are the street maps and the car models.
 
 ## Maps
 
@@ -22,7 +22,9 @@ The program looks for the `maps` folder beside itself and up to three folders up
 
 ## Cars
 
-Toyota Corolla Fielder, Axio, Aqua, Allion, HiAce, Hilux and Supra, Honda Vezel and Civic, Mitsubishi Pajero, BMW 5 Series, plus CNGs, rickshaws and buses. They are modeled in `src/cars.cpp` after the real shapes, and nothing was downloaded. The names belong to their makers, who have no part in this project.
+Toyota Corolla Fielder, Prius, Camry, Corolla, Supra, Hilux, Land Cruiser and Fortuner, Honda Fit, Civic and CR-V, Nissan X-Trail, Suzuki Swift and Carry, BMW 3 Series, plus CNGs, rickshaws and buses. The Fielder was modeled from photos for this game. The other cars are models that their authors share under CC BY 4.0, listed in [cars/CREDITS.md](cars/CREDITS.md). Keep that list with the game if you share it. The names belong to the car makers, who have no part in this project.
+
+The game reads the models from the `cars` folder. If the folder is missing, it draws simpler cars instead.
 
 ## Play it on Windows
 
@@ -82,7 +84,8 @@ The full mode needs OpenGL 3.3, which almost every PC from the last ten years ha
 | `src/main.cpp` | Window, input, camera, sky, lighting and drawing order |
 | `src/world.cpp` | City layout, buildings, roads, props and collision |
 | `src/city.cpp`, `src/cityview.cpp` | Loading and drawing the real maps, routes and traffic lights |
-| `src/cars.cpp` | Car shapes, wheels and number plates |
+| `src/cars.cpp` | Car data, CNGs, rickshaws, buses, number plates and the simple stand-in cars |
+| `src/carmodel.cpp` | Reads and draws the detailed car models |
 | `src/gfx.cpp` | Textures, people and trees |
 | `src/render.cpp`, `src/shaders.h` | Shader renderer, PBR textures, reflections, bloom, volumetric light, color grading |
 | `src/sound.cpp` | All sounds and the radio, synthesized live |

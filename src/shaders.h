@@ -16,12 +16,13 @@ vec3 brdf(vec3 alb, vec3 f0, float r, vec3 N, vec3 V, vec3 l, float metal) {
     vec3 H = normalize(V + l); float nl = max(dot(N, l), 0.), nv = max(dot(N, V), .05), nh = max(dot(N, H), 0.), a = r * r, a2 = a * a, k = (r + 1.) * (r + 1.) / 8.;
     float D = a2 / (PI * pow(nh * nh * (a2 - 1.) + 1., 2.)), Gg = 1. / ((nl * (1. - k) + k) * (nv * (1. - k) + k)) * .25; vec3 F = fresnel(f0, max(dot(H, V), 0.));
     return ((1. - F) * (1. - metal) * alb / PI + min(D * Gg, 40.) * F) * nl; }
+vec3 envCol(vec3 d) { vec3 g = (uSun * .30 + uSky * .45 + uHorizon * .15) * vec3(.24, .22, .20); vec3 town = mix(uHorizon, uSky, .4) * vec3(.46, .43, .40) + g * .4; vec3 c = mix(g, town, smoothstep(-.18, .02, d.y)); return mix(c, skyCol(d), smoothstep(.10, .34, d.y)); }  // sky, a row of buildings and the road
 vec3 fogged(vec3 c, vec3 p) { float d = length(p - uEye); float f = smoothstep(uFogR.x, uFogR.y, d); return mix(c, skyCol(normalize(vec3(p.x - uEye.x, max(p.y - uEye.y, 0.) * .4, p.z - uEye.z))), f); }
 vec3 shade(vec3 alb, vec3 N, vec3 p, float rough, float metal, float ao, vec3 emis, bool ground) {
-    vec3 V = normalize(uEye - p), f0 = mix(vec3(.04), alb, metal); float nv = max(dot(N, V), .05);
+    vec3 V = normalize(uEye - p), f0 = mix(vec3(.04), alb, metal); float nd = dot(N, V); if (nd < .05) N = normalize(N + V * (.05 - nd)); float nv = max(dot(N, V), .05);
     vec3 c = brdf(alb, f0, rough, N, V, uSunDir, metal) * uSun * PI * shadowSoft(p, N);
     vec3 amb = mix(uAmb * vec3(.62, .58, .55), uAmb, N.y * .5 + .5); c += amb * alb * (1. - metal) * ao;
-    vec3 F = fresnel(f0, nv) * (1. - rough * .75); c += skyCol(reflect(-V, N)) * F * ao;
+    vec3 F = fresnel(f0, nv) * (1. - rough * .75); c += (ground ? skyCol(reflect(-V, N)) : envCol(reflect(-V, N))) * F * ao;
     if (!ground) for (int i = 0; i < uLN; i++) { vec3 d = uL[i].xyz - p; float q = dot(d, d), R = uL[i].w; if (q > R * R) continue; float w = 1. - q / (R * R); c += min(brdf(alb, f0, max(rough, .2), N, V, d / sqrt(q + .001), metal) * uLC[i] * w * w * PI * 6. / (q + 4.), vec3(2.5)); }
     c += emis; return any(isnan(c)) || any(isinf(c)) ? vec3(0) : min(c, vec3(24)); }
 // world or object position -> texture layer, with a bumped normal
@@ -56,7 +57,7 @@ void main() {
     else if (m == 13) { layer(7, 5., tp, b, .5, t, r, ao, h); a *= t * 1.25; N = b; }
     else if (m == 14) { em = a * (1. + 7. * uNight); }
     else if (m == 15) { r = .22; metal = .9; }
-    else if (m == 19) { layer(8, 3.1, tp, b, .02, t, rr, ao, h); a = mix(a, a * .72 + .03, (1. - t.r) * .22); float dust = (1. - smoothstep(.25, .75, tp.y)) * (.35 + .5 * vn(tp.xz * 3. + tp.y * 5.)); a = mix(a, vec3(.26, .22, .17), dust * .30); r = mix(.17, .6, dust * .5); metal = .22; }
+    else if (m == 19) { float dust = (1. - smoothstep(.20, .62, tp.y)) * (.35 + .5 * vn(tp.xz * 3. + tp.y * 5.)); a = mix(a, vec3(.26, .22, .17), dust * .22); r = mix(.15, .6, dust * .4); metal = .45; }
     else if (m == 17) { layer(3, 5., tp, b, .25, t, r, ao, h); float d1 = vn(p.xz * .07), d2 = vn(p.xz * .6); a *= mix(t, vec3(.10), .45) * mix(1.5, 2.2, d1); a = mix(a, vec3(.20, .17, .135), smoothstep(.35, .9, d2 * .5 + d1 * .5) * .45); float pud = smoothstep(.52, .70, vn(p.xz * .09) * .6 + vn(p.xz * .33) * .4); mir = mix(.05, .85, max(pud, uRain)); r = mix(max(r, .82), .12, max(pud, uRain)); N = normalize(mix(b, N, .4 + .6 * max(pud, uRain))); ground = true; }
     else if (m == 18) { layer(1, 6., tp, b, .5, t, r, ao, h); a *= t * mix(vec3(.95, .90, .84), vec3(1.35, 1.22, 1.06), vn(p.xz * .16) * .6 + vn(p.xz * 1.1) * .4); N = b; ground = true; mir = .25 * uRain; }
     else if (m == 16) { vec2 q = p.xz; float w1 = vn(q * .35 + uTime * .5), w2 = vn(q * 1.1 - uTime * .7); vec2 g = vec2(vn(q * .35 + vec2(.2, 0) + uTime * .5) - w1, vn(q * .35 + vec2(0, .2) + uTime * .5) - w1) + vec2(vn(q * 1.1 + vec2(.2, 0) - uTime * .7) - w2, vn(q * 1.1 + vec2(0, .2) - uTime * .7) - w2) * .6; float fd = 1. / (1. + length(p - uEye) * .006); N = normalize(vec3(-g.x * 1.6 * fd, 1, -g.y * 1.6 * fd)); r = .08; mir = .85; ground = true; }

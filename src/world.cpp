@@ -947,15 +947,18 @@ static void buildPort() {  // Port Calder, generated from scratch
     buildProps();
 }
 
-static std::string mapPath(const std::string &file) {
-    static const char *const DIRS[] = {"maps/", "../maps/", "../../maps/", "../../../maps/"};
-    for (const char *d : DIRS)
-        if (FILE *f = std::fopen((d + file).c_str(), "rb")) {
+std::string dataPath(const char *folder, const std::string &file) {  // the game may start in bin/ or in the project folder
+    static const char *const UP[] = {"", "../", "../../", "../../../"};
+    for (const char *d : UP) {
+        std::string path = std::string(d) + folder + file;
+        if (FILE *f = std::fopen(path.c_str(), "rb")) {
             std::fclose(f);
-            return d + file;
+            return path;
         }
+    }
     return "";
 }
+static std::string mapPath(const std::string &file) { return dataPath("maps/", file); }
 void initWorld() {
     std::string list = mapPath("cities.txt");
     if (FILE *f = list.empty() ? 0 : std::fopen(list.c_str(), "r")) {

@@ -1,0 +1,2 @@
+cd /tmp/fd; rm -f [a-e].png m.jpg; /tmp/bv/bin/python show.py a b c d e 2>&1 | grep -iE "error|trace" 
+convert a.png \( /mnt/user-data/uploads/7734560e-image.png -background white -flatten -resize 200% \) +append -resize 1900x x1.png; convert b.png \( /mnt/user-data/uploads/1cd603a5-image.png -resize 200% \) +append -resize 1900x x2.png; convert c.png \( d.png e.png -append -resize x500 \) +append -resize 1900x x3.png; convert x1.png x2.png x3.png -append m.jpg

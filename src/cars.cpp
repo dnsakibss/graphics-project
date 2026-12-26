@@ -1,20 +1,24 @@
-// Vehicles, modelled in code from the proportions of real cars. No model files are used.
+// Vehicles. The cars are detailed models read by carmodel.cpp. If their files are missing, buildModern() makes simpler
+// shapes with the same proportions. CNGs, rickshaws and buses are always built here.
 #include "gfx.h"
 #include "render.h"
 
 //                              name                      halfL  halfW  h     accel  top  grip  mass wheelZ wheelR
-const CarSpec SPEC[C_TYPES] = {{"Toyota Aqua", 2.00f, .85f, 1.46f, 8.0f, 42, 9.0f, 0.9f, 1.27f, .30f},
-                               {"Toyota Axio", 2.20f, .85f, 1.46f, 8.5f, 45, 8.5f, 1.1f, 1.30f, .31f},
-                               {"Toyota Supra", 2.19f, .93f, 1.29f, 15.f, 62, 9.5f, 1.2f, 1.24f, .34f},
-                               {"Toyota Hilux", 2.65f, .93f, 1.82f, 8.5f, 42, 7.5f, 1.8f, 1.54f, .39f},
-                               {"Toyota HiAce", 2.35f, .85f, 1.98f, 7.0f, 38, 7.5f, 1.7f, 1.29f, .33f},
-                               {"Taxi", 2.20f, .85f, 1.46f, 9.0f, 45, 8.5f, 1.1f, 1.30f, .31f},
-                               {"Police Allion", 2.28f, .85f, 1.48f, 12.f, 50, 9.5f, 1.3f, 1.35f, .32f},
+const CarSpec SPEC[C_TYPES] = {{"Toyota Prius", 2.27f, .87f, 1.50f, 8.5f, 44, 9.0f, 1.1f, 1.37f, .33f},
+                               {"Toyota Camry", 2.44f, .91f, 1.47f, 9.5f, 50, 8.8f, 1.3f, 1.41f, .33f},
+                               {"Toyota Supra", 2.26f, .91f, 1.27f, 15.f, 62, 9.5f, 1.2f, 1.27f, .33f},
+                               {"Toyota Hilux", 2.63f, .92f, 1.80f, 8.5f, 42, 7.5f, 1.8f, 1.52f, .35f},
+                               {"Suzuki Carry", 1.65f, .72f, 1.80f, 6.8f, 34, 7.5f, 1.0f, .92f, .26f},
+                               {"Toyota Corolla taxi", 2.25f, .83f, 1.38f, 8.5f, 43, 8.3f, 1.0f, 1.31f, .31f},
+                               {"Police Toyota Fortuner", 2.40f, .93f, 1.82f, 12.f, 50, 9.2f, 1.7f, 1.37f, .36f},
                                {"Toyota Corolla Fielder", 2.21f, .85f, 1.48f, 9.5f, 48, 9.0f, 1.2f, 1.30f, .31f},
-                               {"Mitsubishi Pajero", 2.45f, .94f, 1.87f, 9.0f, 46, 7.8f, 2.0f, 1.39f, .39f},
-                               {"Honda Vezel", 2.16f, .89f, 1.60f, 9.0f, 47, 8.6f, 1.3f, 1.30f, .33f},
-                               {"Honda Civic", 2.32f, .90f, 1.41f, 11.f, 53, 9.2f, 1.2f, 1.35f, .33f},
-                               {"BMW 5 Series", 2.47f, .93f, 1.48f, 12.5f, 60, 9.2f, 1.6f, 1.49f, .35f},
+                               {"Toyota Land Cruiser", 2.47f, .98f, 1.90f, 9.5f, 48, 7.8f, 2.3f, 1.42f, .40f},
+                               {"Nissan X-Trail", 2.32f, .92f, 1.70f, 9.0f, 47, 8.4f, 1.5f, 1.35f, .37f},
+                               {"Honda Civic", 2.04f, .84f, 1.33f, 11.f, 52, 9.2f, 0.9f, 1.28f, .29f},
+                               {"BMW 3 Series", 2.17f, .87f, 1.40f, 12.5f, 58, 9.2f, 1.3f, 1.33f, .31f},
+                               {"Honda Fit", 2.00f, .84f, 1.52f, 8.5f, 45, 9.0f, 0.9f, 1.27f, .30f},
+                               {"Suzuki Swift", 1.92f, .86f, 1.50f, 9.0f, 46, 9.2f, 0.9f, 1.20f, .32f},
+                               {"Honda CR-V", 2.30f, .93f, 1.68f, 9.0f, 47, 8.4f, 1.5f, 1.34f, .36f},
                                {"CNG auto-rickshaw", 1.33f, .65f, 1.72f, 5.0f, 17, 7.5f, 0.5f, 0.92f, .21f},
                                {"Cycle rickshaw", 1.30f, .52f, 1.95f, 3.4f, 9, 8.0f, 0.3f, 0.88f, .35f},
                                {"City bus", 4.70f, 1.22f, 3.05f, 5.0f, 27, 7.0f, 5.0f, 2.60f, .48f}};
@@ -28,19 +32,22 @@ struct Shape {
     float pillar[3];                     // side pillars
     const char *badge;
 };
-static const Shape SHAPES[C_LUXURY + 1] = {
-    {.92f, .98f, .98f, .70f, -.97f, -.72f, .16f, .62f, .70f, .16f, .17f, -.70f, {-.10f, -.52f, 9}, "AQUA"},
-    {.96f, 1.00f, .96f, .72f, -.70f, -.42f, .13f, .54f, .68f, .15f, .18f, -.58f, {-.06f, -.42f, 9}, "AXIO"},
+static const Shape SHAPES[C_LASTCAR + 1] = {
+    {.92f, .98f, .98f, .70f, -.97f, -.72f, .16f, .62f, .70f, .16f, .17f, -.70f, {-.10f, -.52f, 9}, "PRIUS"},
+    {.96f, 1.00f, .96f, .72f, -.70f, -.42f, .13f, .54f, .68f, .15f, .18f, -.58f, {-.06f, -.42f, 9}, "CAMRY"},
     {.92f, .95f, .84f, .56f, -.80f, -.34f, .02f, .40f, .62f, .20f, .13f, -.44f, {-.22f, 9, 9}, "SUPRA"},
     {1.10f, 1.10f, 1.12f, .92f, -.12f, -.06f, .28f, .52f, .74f, .12f, .30f, -.05f, {.20f, 9, 9}, "HILUX"},
-    {1.05f, 1.06f, 1.10f, .84f, -1.0f, -.95f, .56f, .93f, .80f, .10f, .20f, -.92f, {.36f, -.12f, -.55f}, "HIACE"},
+    {1.05f, 1.06f, 1.10f, .84f, -1.0f, -.95f, .56f, .93f, .80f, .10f, .20f, -.92f, {.36f, -.12f, -.55f}, "CARRY"},
     {.96f, 1.00f, .96f, .72f, -.70f, -.42f, .13f, .54f, .68f, .15f, .18f, -.58f, {-.06f, -.42f, 9}, ""},
     {.98f, 1.02f, .97f, .73f, -.68f, -.40f, .14f, .54f, .68f, .15f, .18f, -.56f, {-.06f, -.42f, 9}, ""},
     {.95f, .97f, .96f, .72f, -.985f, -.84f, .16f, .56f, .70f, .16f, .18f, -.86f, {-.05f, -.47f, 9}, "FIELDER"},
-    {1.12f, 1.14f, 1.14f, .98f, -.96f, -.88f, .18f, .46f, .78f, .10f, .28f, -.88f, {-.04f, -.45f, 9}, "PAJERO"},
-    {1.02f, 1.06f, 1.02f, .80f, -.94f, -.62f, .14f, .56f, .70f, .16f, .24f, -.70f, {-.07f, -.44f, 9}, "VEZEL"},
+    {1.12f, 1.14f, 1.14f, .98f, -.96f, -.88f, .18f, .46f, .78f, .10f, .28f, -.88f, {-.04f, -.45f, 9}, "LAND CRUISER"},
+    {1.02f, 1.06f, 1.02f, .80f, -.94f, -.62f, .14f, .56f, .70f, .16f, .24f, -.70f, {-.07f, -.44f, 9}, "X-TRAIL"},
     {.98f, 1.00f, .92f, .68f, -.80f, -.40f, .08f, .50f, .68f, .18f, .16f, -.60f, {-.10f, -.44f, 9}, "CIVIC"},
-    {1.00f, 1.03f, .97f, .74f, -.70f, -.42f, .08f, .46f, .69f, .15f, .17f, -.58f, {-.08f, -.42f, 9}, "520i"}};
+    {1.00f, 1.03f, .97f, .74f, -.70f, -.42f, .08f, .46f, .69f, .15f, .17f, -.58f, {-.08f, -.42f, 9}, "320i"},
+    {.92f, .98f, .98f, .70f, -.97f, -.72f, .16f, .62f, .70f, .16f, .17f, -.70f, {-.10f, -.52f, 9}, "FIT"},
+    {.92f, .98f, .98f, .70f, -.97f, -.72f, .16f, .62f, .70f, .16f, .17f, -.70f, {-.10f, -.52f, 9}, "SWIFT"},
+    {1.02f, 1.06f, 1.02f, .80f, -.94f, -.62f, .14f, .56f, .70f, .16f, .24f, -.70f, {-.07f, -.44f, 9}, "CR-V"}};
 
 static GLuint paintList[C_TYPES], trimList[C_TYPES], carWheel, thinWheel;
 
@@ -392,7 +399,9 @@ static void buildModern(int t) {
 V3 plateAt(int t, bool front) {  // middle of the number plate
     if (t == C_CNG) return front ? V3(0, .55f, 1.345f) : V3(0, .62f, -1.345f);
     if (t == C_BUS) return front ? V3(0, .62f, 4.73f) : V3(0, .80f, -4.73f);
-    if (t > C_LUXURY) return V3();
+    if (t > C_LASTCAR) return V3();
+    float w;
+    if (hasCarModel(t)) return modelPlate(t, front, w);
     Body b;
     b.c = &SPEC[t];
     b.s = &SHAPES[t];
@@ -685,7 +694,8 @@ static void wheelModel(GLuint &list, bool thin) {  // unit radius, axle along x,
     glEndList();
 }
 void initCars() {
-    for (int t = 0; t <= C_LUXURY; t++) buildModern(t);
+    for (int t = 0; t <= C_LASTCAR; t++)
+        if (!loadCarModel(t)) buildModern(t);
     buildCng();
     buildRickshaw();
     buildBus();
@@ -702,8 +712,34 @@ static void wheelAt(float x, float z, float r, float steer, float roll, GLuint l
     glCallList(list);
     glPopMatrix();
 }
-void drawCarBody(int t, V3 paint, float steer, float roll) {
+static void roofGear(int t) {  // what makes a taxi or a police car out of an ordinary one
+    float H = SPEC[t].height - (t == C_POLICE ? .06f : 0), z = t == C_POLICE ? .25f : 0;
+    material(MAT_PLAIN);
+    glBegin(GL_QUADS);
+    if (t == C_TAXI) {
+        glColor3f(.10f, .10f, .10f);
+        box(-.26f, H - .03f, z - .10f, .26f, H + .02f, z + .10f);
+        material(MAT_LAMP);
+        glColor3f(.98f, .85f, .35f);
+        box(-.24f, H + .02f, z - .08f, .24f, H + .15f, z + .08f);
+    } else {
+        glColor3f(.10f, .10f, .11f);
+        box(-.55f, H - .06f, z - .13f, .55f, H + .01f, z + .13f);
+        material(MAT_LAMP);
+        glColor3f(.95f, .08f, .05f);
+        box(-.54f, H + .01f, z - .12f, -.06f, H + .11f, z + .12f);
+        glColor3f(.05f, .20f, .95f);
+        box(.06f, H + .01f, z - .12f, .54f, H + .11f, z + .12f);
+    }
+    glEnd();
+}
+void drawCarBody(int t, V3 paint, float steer, float roll, float dist) {
     const CarSpec &c = SPEC[t];
+    if (hasCarModel(t)) {
+        drawCarModel(t, paint, steer, roll, dist);
+        if (t == C_TAXI || t == C_POLICE) roofGear(t);
+        return;
+    }
     col(paint);
     glCallList(paintList[t]);
     glCallList(trimList[t]);
@@ -716,10 +752,10 @@ void drawCarBody(int t, V3 paint, float steer, float roll) {
     }
     if (three) wheelAt(0, t == C_CNG ? .98f : c.wheelZ, c.wheelR, steer, roll, w, false);
 }
-static void plateText(const std::string &s, float size, float y) {
+static void plateText(const std::string &s, float size, float y, float room = .45f) {
     float w = 0;
     for (char ch : s) w += glutStrokeWidth(GLUT_STROKE_ROMAN, ch);
-    float k = std::min(size / 119.05f, .45f / std::max(w, 1.f));
+    float k = std::min(size / 119.05f, room / std::max(w, 1.f));
     glPushMatrix();
     glTranslatef(-w * k / 2, y, 0);
     glScalef(k, size / 119.05f, k);
@@ -738,12 +774,14 @@ void drawPlates(int t, const std::string &plate, float dist) {  // two lines, sp
     glNormal3f(0, 0, 1);
     for (int e = 0; e < 2; e++) {
         V3 p = plateAt(t, e == 0);
+        float half = .24f;
+        if (hasCarModel(t)) modelPlate(t, e == 0, half);
         glPushMatrix();
         glTranslatef(0, p.y, p.z + (e ? -.004f : .004f));
         if (e) glRotatef(180, 0, 1, 0);
-        plateText(plate.substr(0, bar), .048f, .018f);
-        plateText(plate.substr(bar + 1), .062f, -.060f);
-        if (e && t <= C_LUXURY && *SHAPES[t].badge) {  // model name on the tail
+        plateText(plate.substr(0, bar), .048f, .018f, half * 1.86f);
+        plateText(plate.substr(bar + 1), .062f, -.060f, half * 1.86f);
+        if (e && !hasCarModel(t) && t <= C_LASTCAR && *SHAPES[t].badge) {  // model name on the tail
             glTranslatef(-SPEC[t].halfW * .52f, t == C_PICKUP ? .30f : -.13f, .012f);
             glScalef(.7f, .7f, .7f);
             plateText(SHAPES[t].badge, .055f, 0);

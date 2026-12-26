@@ -1,4 +1,4 @@
-// Procedural textures and models. The game ships with no asset files.
+// Procedural textures and models, and the detailed cars read from cars/.
 #pragma once
 #include "common.h"
 
@@ -28,6 +28,7 @@ enum Tex {
 extern GLuint tex[T_COUNT];
 
 enum CarType { C_COMPACT, C_SEDAN, C_SPORT, C_PICKUP, C_VAN, C_TAXI, C_POLICE, C_WAGON, C_SUV, C_CROSS, C_CIVIC, C_LUXURY,
+               C_FIT, C_SWIFT, C_CRV, C_LASTCAR = C_CRV,  // ordinary cars end here
                C_CNG, C_RICKSHAW, C_BUS, C_TYPES };
 struct CarSpec {
     const char *name;
@@ -42,7 +43,11 @@ void quadOut(V3 a, V3 b, V3 c, V3 d, V3 inside);
 void box(float x0, float y0, float z0, float x1, float y1, float z1);           // needs glBegin(GL_QUADS)
 void cylinder(float x, float y0, float z, float r0, float r1, float h, int n);  // needs glBegin(GL_QUADS)
 void col(V3 c, float k = 1);
-void drawCarBody(int type, V3 paint, float steer, float roll);  // origin on the ground between the wheels
+void drawCarBody(int type, V3 paint, float steer, float roll, float dist);  // origin on the ground between the wheels
+std::string dataPath(const char *folder, const std::string &file);          // empty when the file is missing
+bool loadCarModel(int type), hasCarModel(int type);
+void drawCarModel(int type, V3 paint, float steer, float roll, float dist);
+V3 modelPlate(int type, bool front, float &halfW);
 V3 plateAt(int type, bool front);
 void drawPlates(int type, const std::string &plate, float dist);
 struct Look {
