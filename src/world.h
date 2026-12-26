@@ -53,6 +53,7 @@ extern int mapNow;
 void initWorld();     // finds the maps and builds the shared models
 bool loadMap(int i);  // falls back to Port Calder if the file is missing
 void clearSolids(float x0, float z0, float x1, float z1, float cell);
+void shiftWorld(float dx, float dz);  // everything here that has a place
 void addSolid(float x0, float z0, float x1, float z1, float h, bool big = true, float cs = 1, float sn = 0);
 bool isWater(float x, float z);
 float groundH(float x, float z, float y = 0);  // y picks the level where a flyover crosses a street

@@ -43,9 +43,9 @@ struct Fill {  // a triangle of raised land between two raised streets
     V3 p[3];
 };
 struct Landmark {  // a place that everybody knows, drawn by its own code
-    int kind;  // 1 parliament, 2 Shaheed Minar, 3 Rayer Bazar memorial, 4 a paved square
+    int kind;  // 1 parliament, 2 Shaheed Minar, 3 Rayer Bazar memorial, 4 a paved square, 5 Padma Bridge, 6 a toll plaza
     float x, z, yaw, h;
-    std::vector<V3> ring, top;  // its outline, and the same as triangles
+    std::vector<V3> ring, top;  // its outline, and the same as triangles; for 5 the piers, for 6 the booths
     std::vector<Box3> walls;
 };
 extern std::vector<Landmark> landmarks;
@@ -56,7 +56,11 @@ struct SpawnPlace {
 };
 extern std::vector<Divider> dividers;
 extern std::vector<Fill> fills;
-extern std::vector<std::vector<V3>> metro;  // the elevated rail line, x and z
+struct RailLine {
+    int kind;  // 0 metro, 1 the railway over the Padma
+    std::vector<V3> p;
+};
+extern std::vector<RailLine> railLines;  // all of them run above the ground
 extern std::vector<SpawnPlace> spawnPlaces;
 extern std::vector<std::pair<int, std::string>> towerNames;  // real names on buildings
 extern std::vector<float> realTrees;
@@ -71,6 +75,12 @@ extern std::vector<std::string> streetNames;
 extern std::vector<float> greens, lakes;  // triangles, x and z
 extern float mapX0, mapZ0, mapX1, mapZ1;
 
+// Far from zero a float has no digits left for millimetres, so on a long drive the zero point travels along:
+// everything that has a place is moved by the same whole number of steps.
+const float STEP = 1920;         // a multiple of the size of every ground texture
+extern float originX, originZ;   // where the zero point lies on the map
+void cityShift(float dx, float dz);
+void cityShiftView(float dx, float dz);
 bool cityLoad(const std::string &path);
 void cityClear();
 V3 cityPlace(const char *key);  // a stopping point at the kerb of the nearest street
@@ -81,6 +91,7 @@ bool cityEdges(float &x, float &z, float r, float y, V3 *n);  // map border and 
 float roadGap(float x, float z, float top = 0);
 
 Way wayOf(int d);
+float roadsAround(float x, float z, float r);  // metres of street that cars use, within about r metres
 // Closest street to a point; y picks the level. Returns an edge number or -1, t is the distance along it.
 int nearRoad(float x, float z, float y, float *t = 0, float *side = 0, int minRank = 1, bool groundOnly = false);
 int nearWay(float x, float z, float y, float yaw);  // the same, but in the direction of travel

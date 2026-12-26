@@ -22,6 +22,7 @@ struct Batch {
 };
 static std::vector<Batch> batches;
 static bool instDirty = true;
+static V3 oldEye;  // of the last frame
 static void dropBuffer(GLuint b);
 void clearBatches() {
     for (Batch &b : batches)
@@ -29,6 +30,23 @@ void clearBatches() {
     insts.clear();
     batches.clear();
     instDirty = true;
+}
+void shiftBatches(float dx, float dz) {
+    for (Inst &i : insts) {
+        i.x += dx;
+        i.z += dz;
+    }
+    for (Batch &b : batches) {
+        b.x += dx;
+        b.z += dz;
+        for (Inst &i : b.late) {
+            i.x += dx;
+            i.z += dz;
+        }
+        b.stale = b.stale || !b.late.empty();
+    }
+    instDirty = true;
+    oldEye = oldEye + V3(dx, 0, dz);
 }
 int instanceCount() {
     return (int)insts.size();
@@ -929,7 +947,6 @@ static M4 placeM(V3 at, float yaw) {
 // Everything is measured from the eye, so far from the middle of the map the numbers stay exact.
 static void joinFrames(const View &v, const M4 &proj, float shiftX, float shiftY, int w, int h, float time) {
     static M4 oldVP;
-    static V3 oldEye;
     M4 rot = lookM(V3(), v.fwd, v.right, v.up), vp = mul(proj, rot), inv = inverse(vp);
     if (len(v.eye - oldEye) > 6) joinAge = 0;
     Target &to = joined[joinAt], &from = joined[1 - joinAt];

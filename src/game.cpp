@@ -1,4 +1,5 @@
 #include "carlamps.h"
+#include "render.h"
 #include "game.h"
 #include "city.h"
 #include "sound.h"
@@ -109,6 +110,20 @@ static bool roadClear(float x, float z, float r) {
 
 static bool inWater(float x, float z, float y) {  // not while a low bridge is under the feet
     return isWater(x, z) && !(cityOn && roadGap(x, z, y + 1) < .3f);
+}
+// Street lamps that a car can reach now. The highway has thousands more.
+static const std::vector<int> &nearLamps() {
+    static std::vector<int> near;
+    static V3 at(1e9f, 0, 0);
+    static size_t all = 0;
+    if (all != lamps.size() || dist2d(at.x, at.z, G.pl.x, G.pl.z) > 60) {
+        at = V3(G.pl.x, 0, G.pl.z);
+        all = lamps.size();
+        near.clear();
+        for (size_t i = 0; i < all; i++)
+            if (dist2d(lamps[i].x, lamps[i].z, at.x, at.z) < 400) near.push_back((int)i);
+    }
+    return near;
 }
 static void carPhysics(Car &c, float dt) {
     updateBlink(c, dt);
@@ -231,8 +246,9 @@ static void carPhysics(Car &c, float dt) {
         puff(V3(c.x + f.x * s.halfL * .7f, c.y + 1, c.z + f.z * s.halfL * .7f),
              V3(rng.range(-.4f, .4f), 2, rng.range(-.4f, .4f)), 1.8f, .4f, 1.4f,
              c.health <= 0 ? V3(.12f, .12f, .12f) : V3(.55f, .55f, .56f));
-    for (Prop &l : lamps)
-        if (l.fall == 0 && std::fabs(l.x - c.x) < 3 && std::fabs(l.z - c.z) < 3 && c.speed() > 5) {
+    for (int i : nearLamps()) {
+        Prop &l = lamps[i];
+        if (std::fabs(l.x - c.x) < 3 && std::fabs(l.z - c.z) < 3 && l.fall == 0 && std::fabs(l.y - c.y) < 3 && c.speed() > 5) {
             float dx = l.x - c.x, dz = l.z - c.z;
             if (std::fabs(dx * f.x + dz * f.z) < s.halfL + .2f && std::fabs(dx * r.x + dz * r.z) < s.halfW + .15f) {
                 l.fall = .01f;
@@ -247,6 +263,7 @@ static void carPhysics(Car &c, float dt) {
                 }
             }
         }
+    }
 }
 static void carPairs() {
     for (size_t i = 0; i < G.cars.size(); i++) {
@@ -431,7 +448,8 @@ static void followStreets(Car &c, const V3 *target, float cruise, bool lawful) {
     }
     Way w = wayOf(c.path[0]);
     float look = 5 + v * .42f, sp = cruise, dist = rem;
-    if (lawful) sp = std::min(sp, w.e->rank < 2 ? 6.5f : w.e->rank == 2 ? 9.f : 15.f);
+    if (lawful && w.e->rank > 5) sp *= 1.7f;  // the expressway
+    if (lawful) sp = std::min(sp, w.e->rank > 5 ? 24.f : w.e->rank < 2 ? 6.5f : w.e->rank == 2 ? 9.f : 15.f);
     V3 aim = X[0] - V3(w.dx, 0, w.dz) * (rem - look);
     bool found = rem >= look;
     float soFar = rem;
@@ -922,9 +940,18 @@ static bool onScreen(float x, float z) {
     float dx = x - G.pl.x, dz = z - G.pl.z;
     return dx * f.x + dz * f.z > dist2d(0, 0, dx, dz) * .4f && !sightBlocked(G.pl.x, G.pl.z, x, z);
 }
+static float crowd() {  // 1 in the city, less where there are only a few roads
+    static V3 at(1e9f, 0, 0);
+    static float k = 1;
+    if (dist2d(at.x, at.z, G.pl.x, G.pl.z) > 40) {
+        at = V3(G.pl.x, 0, G.pl.z);
+        k = clampf(roadsAround(at.x, at.z, 200) / 1700, .2f, 1);
+    }
+    return k;
+}
 static void cityTraffic(int traffic, bool cop) {
     const Player &pl = G.pl;
-    if (traffic >= 44 && !cop) return;
+    if (traffic >= 44 * crowd() && !cop) return;
     for (int t = 0; t < 10; t++) {
         float a = rng.f() * 2 * PI, r = rng.range(cop ? 90.f : G.time < 1 ? 25.f : 60.f, 200), at = 0;
         int e = nearRoad(pl.x + std::sin(a) * r, pl.z + std::cos(a) * r, rng.f() < .2f ? 6.6f : 0, &at);
@@ -937,9 +964,10 @@ static void cityTraffic(int traffic, bool cop) {
         float dd = dist2d(p.x, p.z, pl.x, pl.z);
         static const int BIG[] = {C_COMPACT, C_SEDAN, C_SWIFT, C_WAGON, C_FIT, C_SUV, C_CROSS, C_CIVIC, C_LUXURY, C_VAN,
                                   C_CRV,     C_CNG,   C_CNG,   C_CNG,   C_BUS,   C_BUS, C_PICKUP, C_TAXI, C_RICKSHAW, C_SPORT};
+        static const int FAST[] = {C_BUS, C_BUS, C_BUS, C_SEDAN, C_WAGON, C_SUV, C_CRV, C_CROSS, C_VAN, C_PICKUP, C_FIT, C_LUXURY};
         static const int SMALL[] = {C_RICKSHAW, C_RICKSHAW, C_RICKSHAW, C_RICKSHAW, C_CNG, C_CNG, C_COMPACT, C_SEDAN,
                                     C_WAGON,    C_CROSS,    C_VAN,      C_CIVIC};
-        int type = cop ? C_POLICE : q.rank > 2 ? BIG[rng.i(20)] : SMALL[rng.i(12)];
+        int type = cop ? C_POLICE : q.rank > 5 ? FAST[rng.i(12)] : q.rank > 2 ? BIG[rng.i(20)] : SMALL[rng.i(12)];
         if (dd < (cop ? 90 : G.time < 1 ? 18 : 60) || dd > 210 || !roadClear(p.x, p.z, type == C_BUS ? 13.f : 9.f) ||
             (dd < 150 && G.time > 1 && onScreen(p.x, p.z)))
             continue;
@@ -961,7 +989,7 @@ static void cityWalkers() {
     const Player &pl = G.pl;
     int n = 0;
     for (const Ped &p : G.peds) n += p.active;
-    for (int t = 0; t < 6 && n < 64; t++) {
+    for (int t = 0; t < 6 && n < 64 * crowd(); t++) {
         float a = rng.f() * 2 * PI, r = rng.range(G.time < 1 ? 6.f : 30.f, 125), at = 0;
         int e = nearRoad(pl.x + std::sin(a) * r, pl.z + std::cos(a) * r, 0, &at, 0, 1, true);
         if (e < 0 || roads[e].deck) continue;
@@ -2199,7 +2227,7 @@ void goToPlace(int i) {
     const SpawnPlace &s = spawnPlaces[i];
     Player &p = G.pl;
     float at = 0;
-    int e = nearRoad(s.x, s.z, s.name.find("Bridge") != std::string::npos ? 8.f : 0.f, &at, 0, s.rank);
+    int e = nearRoad(s.x, s.z, s.name.find("Padma Bridge") == 0 ? 32.f : s.name.find("Bridge") != std::string::npos ? 8.f : 0.f, &at, 0, s.rank);
     if (e < 0) return;
     Way w = wayOf(e * 2);
     at = clampf(at, std::min(3.f, w.len / 2), std::max(w.len - 3, w.len / 2));
@@ -2234,6 +2262,51 @@ void goToPlace(int i) {
     G.time = t;
     clear();
     notify(s.name);
+}
+int shifts = 0;
+void keepNear() {
+    if (!cityOn || std::max(std::fabs(G.pl.x), std::fabs(G.pl.z)) < 5500) return;
+    float dx = -STEP * std::floor(G.pl.x / STEP + .5f), dz = -STEP * std::floor(G.pl.z / STEP + .5f);
+    V3 d(dx, 0, dz);
+    shifts++;
+    cityShift(dx, dz);
+    shiftWorld(dx, dz);
+    shiftBatches(dx, dz);
+    for (GunShop &s : gunShops) {
+        s.at = s.at + d;
+        s.table = s.table + d;
+    }
+    for (Mission &m : MISSIONS)
+        for (Step &s : m.steps) {
+            s.x += dx;
+            s.z += dz;
+        }
+    gigTo = gigTo + d;
+    auto body = [&](Gait &g) {
+        for (V3 &p : g.pt) p = p + d;
+        for (V3 &p : g.was) p = p + d;
+    };
+    for (Car &c : G.cars) {
+        c.x += dx;
+        c.z += dz;
+    }
+    for (Ped &p : G.peds) {
+        p.x += dx;
+        p.z += dz;
+        body(p.gait);
+    }
+    for (Particle &p : G.parts) p.p = p.p + d;
+    for (Skid &s : G.skids)
+        for (V3 *p : {&s.a, &s.b, &s.c, &s.d}) *p = *p + d;
+    for (Bolt &b : G.bolts) {
+        b.a = b.a + d;
+        b.b = b.b + d;
+    }
+    G.pl.x += dx;
+    G.pl.z += dz;
+    body(G.pl.gait);
+    G.goal.pos = G.goal.pos + d;
+    G.eye = G.eye + d;
 }
 void startPlay() {
     G.mode = M_PLAY;
@@ -2311,8 +2384,10 @@ void updateGame(const Input &pressed, float dt) {
     }
     if (G.mode == M_CAUGHT && G.modeTime > 3.2f) respawn(STATION, "You were caught");
     if (G.mode == M_DOWN && G.modeTime > 3.2f) respawn(CLINIC, "You were knocked out");
-    for (Prop &l : lamps)
+    for (int i : nearLamps()) {
+        Prop &l = lamps[i];
         if (l.fall > 0 && l.fall < 1) l.fall = std::min(1.f, l.fall + dt * (.4f + l.fall * 4));
+    }
     for (size_t i = 0; i < G.parts.size();) {
         Particle &p = G.parts[i];
         p.life -= dt;
@@ -2543,7 +2618,7 @@ Input botInput() {
         float al = cityOn ? 0 : std::fabs((nav.ni * P - c.x) * DX[nav.d] + (nav.nj * P - c.z) * DZ[nav.d]);
         V3 rel(c.x - nav.ni * P, 0, c.z - nav.nj * P);
         if (!cityOn) if (al > 100 || std::fabs(rel.x * DZ[nav.d] + rel.z * DX[nav.d]) > 20) snapToRoad(nav);
-        followRoad(nav, &t, !cityOn ? 21 : nav.ways > 0 && wayOf(nav.path[0]).e->rank < 2 ? 8 : 13, false);
+        followRoad(nav, &t, !cityOn ? 21 : nav.ways > 0 && wayOf(nav.path[0]).e->rank < 2 ? 8 : nav.ways > 0 && wayOf(nav.path[0]).e->rank > 5 ? 22 : 13, false);
         float ov, g = gapAhead(c, p.car, ov);
         overtake(nav, g, ov, dt);  // nav knows the street, the car keeps the result
         c.pass = nav.pass;

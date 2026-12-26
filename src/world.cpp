@@ -62,6 +62,26 @@ void clearSolids(float x0, float z0, float x1, float z1, float cell) {
     gridH = (int)((z1 - z0) / cell) + 1;
     grid.assign(gridW * gridH, std::vector<int>());
 }
+void shiftWorld(float dx, float dz) {
+    gridX += dx;
+    gridZ += dz;
+    for (Box3 &b : solids) {
+        b.x0 += dx;
+        b.x1 += dx;
+        b.z0 += dz;
+        b.z1 += dz;
+    }
+    for (std::vector<Prop> *v : {&trees, &lamps})
+        for (Prop &p : *v) {
+            p.x += dx;
+            p.z += dz;
+        }
+    for (Spot &s : spots) {
+        s.x += dx;
+        s.z += dz;
+    }
+    for (V3 *p : {&DEPOT, &GARAGE, &CLINIC, &STATION}) *p = *p + V3(dx, 0, dz);
+}
 static int cellX(float x) {
     return (int)clampf(std::floor((x - gridX) / gridS), 0, gridW - 1.f);
 }
