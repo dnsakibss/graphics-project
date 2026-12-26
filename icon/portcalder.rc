@@ -1,0 +1,2 @@
+// The picture of the exe. FreeGLUT also puts an icon with this name on the window and the taskbar.
+GLUT_ICON ICON "icon/portcalder.ico"

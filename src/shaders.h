@@ -145,19 +145,35 @@ in vec2 uv; uniform sampler2D uTex; uniform vec2 uPx; layout(location = 0) out v
 void main() { vec3 c = texture(uTex, uv).rgb * 4.; c += (texture(uTex, uv + vec2(uPx.x, 0)).rgb + texture(uTex, uv - vec2(uPx.x, 0)).rgb + texture(uTex, uv + vec2(0, uPx.y)).rgb + texture(uTex, uv - vec2(0, uPx.y)).rgb) * 2.; c += texture(uTex, uv + uPx).rgb + texture(uTex, uv - uPx).rgb + texture(uTex, uv + uPx * vec2(1, -1)).rgb + texture(uTex, uv + uPx * vec2(-1, 1)).rgb; o = vec4(c / 16., 1); }
 )";
 static const char *FS_GRADE = R"(#version 330 compatibility
-in vec2 uv; uniform sampler2D uTex, uBloom; uniform vec3 uGrade; uniform float uTime; layout(location = 0) out vec4 o;
+in vec2 uv; uniform sampler2D uTex, uBloom; uniform vec3 uGrade; layout(location = 0) out vec4 o;
 vec3 film(vec3 x) { return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
 void main() {
     vec3 c = min(texture(uTex, uv).rgb, vec3(40));
     c += texture(uBloom, uv).rgb * .16; float night = uGrade.x, dusk = uGrade.y, rain = uGrade.z; c = film(c * mix(.82, 1.25, night)); c = pow(c, vec3(1. / 2.2));
     float l = dot(c, vec3(.2126, .7152, .0722)); vec3 sh = mix(vec3(.96, 1.0, 1.06), mix(vec3(.90, .92, 1.16), vec3(.92, 1.0, 1.08), night), max(night, dusk)), hi = mix(vec3(1.04, 1.01, .95), mix(vec3(1.12, 1.0, .86), vec3(1.07, 1.0, .92), night), max(night, dusk));
     c *= mix(sh, hi, smoothstep(.12, .72, l)); c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, mix(1.16, .82, rain)); c = mix(c, c * c * (3. - 2. * c), .32);
-    vec2 q = uv - .5; c *= 1. - dot(q, q) * .55; c += (fract(sin(dot(uv * 900. + uTime, vec2(12.9898, 78.233))) * 43758.5453) - .5) * .012; o = vec4(clamp(c, 0., 1.), dot(c, vec3(.299, .587, .114)));
+    vec2 q = uv - .5; c *= 1. - dot(q, q) * .55; o = vec4(clamp(c, 0., 1.), dot(c, vec3(.299, .587, .114)));
 })";
-static const char *FS_FXAA = R"(#version 330 compatibility
-in vec2 uv; uniform sampler2D uTex; uniform vec2 uPx; layout(location = 0) out vec4 o;
-float L(vec2 d) { return texture(uTex, uv + d * uPx).a; }
-void main() { vec4 m = texture(uTex, uv); float nw = L(vec2(-1, 1)), ne = L(vec2(1, 1)), sw = L(vec2(-1, -1)), se = L(vec2(1, -1)), lo = min(m.a, min(min(nw, ne), min(sw, se))), hi = max(m.a, max(max(nw, ne), max(sw, se)));
-    if (hi - lo < max(.03, hi * .10)) { o = vec4(m.rgb, 1); return; } vec2 d = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se)); d.x = -d.x * -1.; float rd = max((nw + ne + sw + se) * .03125, .0078); d = clamp(d / (min(abs(d.x), abs(d.y)) + rd), -8., 8.) * uPx;
-    vec3 a = .5 * (texture(uTex, uv + d * (1. / 3. - .5)).rgb + texture(uTex, uv + d * (2. / 3. - .5)).rgb), b = a * .5 + .25 * (texture(uTex, uv - d * .5).rgb + texture(uTex, uv + d * .5).rgb); float lb = dot(b, vec3(.299, .587, .114)); o = vec4(lb < lo || lb > hi ? a : b, 1); }
+// Every frame looks through a slightly shifted pixel grid. This puts the last frames together into one picture at the
+// full size of the window, so bars and edges thinner than a pixel come out whole.
+static const char *FS_JOIN = R"(#version 330 compatibility
+in vec2 uv; uniform sampler2D uTex, uDepth, uOld; uniform vec2 uSize, uOldSize, uShift; uniform float uKeep; uniform mat4 uBack, uToBox[8], uBoxBack[8]; uniform vec3 uBox[8]; uniform int uBoxes;
+layout(location = 0) out vec4 o;
+vec3 old(vec2 p) { vec2 s = p * uOldSize, c = floor(s - .5) + .5, f = s - c, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w = w1 + w2;
+    vec2 a = (c - 1.) / uOldSize, b = (c + w2 / w) / uOldSize, d = (c + 2.) / uOldSize; vec4 r = vec4(texture(uOld, b).rgb, 1) * w.x * w.y;
+    r += vec4(texture(uOld, vec2(b.x, a.y)).rgb, 1) * w.x * w0.y + vec4(texture(uOld, vec2(a.x, b.y)).rgb, 1) * w0.x * w.y + vec4(texture(uOld, vec2(d.x, b.y)).rgb, 1) * w3.x * w.y + vec4(texture(uOld, vec2(b.x, d.y)).rgb, 1) * w.x * w3.y; return max(r.rgb / r.a, 0.); }
+void main() {
+    vec2 s = (uv + uShift) * uSize; ivec2 c = ivec2(floor(s)), top = ivec2(uSize) - 1; vec3 sum = vec3(0), m1 = vec3(0), m2 = vec3(0); float ws = 0., best = 0., z = 1.;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec2 q = clamp(c + ivec2(x, y), ivec2(0), top); vec3 k = texelFetch(uTex, q, 0).rgb; vec2 d = vec2(c + ivec2(x, y)) + .5 - s; float w = exp(-2.6 * dot(d, d)); sum += k * w; ws += w; best = max(best, w); m1 += k; m2 += k * k; if (x * y == 0) z = min(z, texelFetch(uDepth, q, 0).r); }
+    vec3 now = sum / ws; m1 /= 9.; vec3 dev = sqrt(max(m2 / 9. - m1 * m1, 0.)) * 1.35 + .004;
+    vec4 at = vec4(vec3(uv, z) * 2. - 1., 1), was = uBack * at;
+    for (int i = 0; i < uBoxes; i++) { vec4 l = uToBox[i] * at; vec3 b = l.xyz / l.w; if (abs(b.x) < uBox[i].x && b.y > .03 && b.y < uBox[i].y && abs(b.z) < uBox[i].z) { was = uBoxBack[i] * at; break; } }
+    vec2 p = was.xy / was.w * .5 + .5; vec3 h = now; float a = 1.;
+    if (uKeep > 0. && was.w > 0. && p.x > 0. && p.y > 0. && p.x < 1. && p.y < 1.) { h = old(p); vec3 t = (h - m1) / dev; float far = max(abs(t.x), max(abs(t.y), abs(t.z))); if (far > 1.) h = m1 + (h - m1) / far; a = mix(.03, .13, best); }
+    o = vec4(mix(h, now, a), 1);
+})";
+static const char *FS_SHOW = R"(#version 330 compatibility
+in vec2 uv; uniform sampler2D uTex; uniform vec2 uPx; uniform float uTime; layout(location = 0) out vec4 o;
+void main() { vec3 c = texture(uTex, uv).rgb, a = texture(uTex, uv + vec2(uPx.x, 0)).rgb, b = texture(uTex, uv - vec2(uPx.x, 0)).rgb, d = texture(uTex, uv + vec2(0, uPx.y)).rgb, e = texture(uTex, uv - vec2(0, uPx.y)).rgb;
+    vec3 lo = min(c, min(min(a, b), min(d, e))), hi = max(c, max(max(a, b), max(d, e))); c = clamp(c + (c * 4. - a - b - d - e) * .16, lo, hi); o = vec4(c + (fract(sin(dot(uv * 900. + uTime, vec2(12.9898, 78.233))) * 43758.5453) - .5) * .012, 1); }
 )";

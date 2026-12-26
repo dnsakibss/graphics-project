@@ -79,9 +79,15 @@ struct Objective {
     int targetCar = -1;
 };
 
+enum Weather { W_AUTO, W_CLEAR, W_CLOUDY, W_RAIN, W_FOG, W_KINDS };
+extern const char *const WEATHER_NAMES[W_KINDS];
+extern int weather;  // what the player asked for, kept between games
+void setWeather(int kind);
+void moveWeather(float dt, bool atOnce = false);
 struct Game {
     Mode mode = M_TITLE;
-    float modeTime = 0, clock = 17.2f, time = 0, rain = 0, rainGoal = 0, shake = 0;
+    float modeTime = 0, clock = 17.2f, time = 0, rain = 0, cloud = 0, fog = 0, shake = 0;
+    int sky = 1;  // the weather now on its way, one of W_CLEAR to W_FOG
     Player pl;
     std::vector<Car> cars;
     std::vector<Ped> peds;

@@ -65,6 +65,7 @@ int sceneHeight();  // rows of the 3D picture, which may be smaller than the win
 float gpuMs();              // what the graphics chip needed for it, 0 if unknown
 void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
                   const ScenePasses &p);
+void movingBox(V3 at, float yaw, V3 oldAt, float oldYaw, V3 half);  // up to 8 things that move by themselves
 void useTex(GLuint id);                                  // 0 means untextured
 void fx(float gain, bool fog);                           // unlit colors, scaled for bloom
 void lit(bool local);                                    // PBR; local keeps textures fixed to a moving object

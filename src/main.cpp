@@ -7,37 +7,42 @@
 #include <cctype>
 #include <chrono>
 #include <ctime>
+#include <map>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
 static int winW = 1280, winH = 720;
-static bool keys[256], special[256], mouseFire, mouseAim, bigMap, wantMouse = true, fullscreen, shiftHeld;
+static bool keys[256], special[256], mouseFire, mouseAim, bigMap, wantMouse = true, shiftHeld;
 static bool botMode, quiet, shaders;
 static float camDist = 5, lookIdle = 9, fov = 62;
 static int skipWarp;
-static bool showSpeed = true, limit60, hidden;
+static bool showSpeed = true, limit60, hidden, fullscreen = true;
 static double lastTime;
 static View view;
 static V3 camPos;
 static bool haveCam;
 
+static float greySky() {
+    return std::max(G.rain, std::max(G.cloud * .85f, G.fog));
+}
 static Light lightNow() {
     Light L;
     float h = G.clock, el = std::sin((h - 6) / 12 * PI);
     L.day = smooth(-.08f, .30f, el);
     L.night = 1 - smooth(-.10f, .16f, el);
-    float dusk = smooth(-.22f, .04f, el) * (1 - smooth(.10f, .50f, el)), wet = G.rain;
+    float dusk = smooth(-.22f, .04f, el) * (1 - smooth(.10f, .50f, el)), wet = greySky();
     L.sun = mix(mix(V3(.22f, .28f, .44f), V3(.86f, .80f, .69f), L.day), V3(1.0f, .58f, .34f), dusk * .8f) *
-            (1 - .55f * wet);
+            (1 - .55f * wet - .2f * G.fog);
     L.amb = mix(mix(V3(.21f, .24f, .36f), V3(.47f, .53f, .62f), L.day), V3(.50f, .42f, .48f), dusk * .6f);
     L.sky = mix(mix(V3(.03f, .05f, .13f), V3(.22f, .48f, .80f), L.day), V3(.30f, .34f, .58f), dusk * .7f);
     L.horizon = mix(mix(V3(.10f, .14f, .25f), V3(.72f, .84f, .92f), L.day), V3(.98f, .64f, .44f), dusk * .85f);
     V3 grey = mix(V3(.10f, .12f, .16f), V3(.52f, .57f, .61f), L.day);
     L.sky = mix(L.sky, grey * .85f, wet * .85f);
     L.horizon = mix(L.horizon, grey, wet * .85f);
+    L.sky = mix(L.sky, L.horizon, G.fog * .9f);
     if (cityOn) {  // dust over the city
         L.horizon = mix(L.horizon, V3(.80f, .77f, .70f), .45f * L.day * (1 - wet));
-        L.sky = mix(L.sky, V3(.56f, .62f, .68f), .5f * L.day);
+        L.sky = mix(L.sky, V3(.56f, .62f, .68f), .5f * L.day * (1 - G.fog));
         float g = (L.amb.x + L.amb.y + L.amb.z) / 3;
         L.amb = mix(L.amb, V3(g * 1.06f, g, g * .92f), .75f * L.day);
     }
@@ -136,7 +141,8 @@ static void updateCamera(float dt) {
     }
     view.right = norm(cross(view.fwd, V3(0, 1, 0)));
     view.up = cross(view.right, view.fwd);
-    view.fogEnd = cityOn ? mix(720.f, 340.f, G.rain) : mix(1150.f, 430.f, G.rain);
+    view.fogEnd = mix(cityOn ? mix(720.f, 340.f, G.rain) : mix(1150.f, 430.f, G.rain), 105.f, G.fog);
+    view.fogStart = mix(mix(140.f, 20.f, G.rain), -12.f, G.fog);
 }
 static void drawSky(const Light &L) {
     glDisable(GL_DEPTH_TEST);
@@ -157,7 +163,7 @@ static void drawSky(const Light &L) {
                 V3 c = mix(L.horizon, L.sky, ms[j + k]);
                 float to = std::max(0.f, std::cos(a) * sd.x + std::sin(a) * sd.z);
                 if (sunUp() && j + k < 4)
-                    c = c + V3(.20f, .10f, .02f) * (to * to * to * (1 - L.day * .6f) * (1 - G.rain));
+                    c = c + V3(.20f, .10f, .02f) * (to * to * to * (1 - L.day * .6f) * (1 - greySky()));
                 col(c);
                 glVertex3f(std::cos(a) * R, hs[j + k], std::sin(a) * R);
             }
@@ -172,7 +178,7 @@ static void drawSky(const Light &L) {
         glBegin(GL_POINTS);
         for (int i = 0; i < 700; i++) {
             float a = g.f() * 2 * PI, y = g.range(.08f, 1), r = std::sqrt(1 - y * y), k = g.range(.3f, 1);
-            glColor4f(.9f, .94f, 1, k * L.night * (1 - G.rain));
+            glColor4f(.9f, .94f, 1, k * L.night * (1 - greySky()));
             glVertex3f(std::cos(a) * r * 1700, y * 1700, std::sin(a) * r * 1700);
         }
         glEnd();
@@ -182,7 +188,7 @@ static void drawSky(const Light &L) {
     V3 sp = V3(-view.eye.x * 0, 0, 0) + sd * 1500;
     sp.y += 20;
     glBegin(GL_QUADS);
-    float cl = 1 - G.rain;
+    float cl = 1 - greySky();
     glEnd();
     fx(sunUp() ? 5.f : 2.f, false);
     glBegin(GL_QUADS);
@@ -209,7 +215,7 @@ static void drawSky(const Light &L) {
             for (int k = 0; k < 4; k++) {
                 float x = (i + (k == 1 || k == 2)) * 2.f / M - 1, z = (j + (k > 1)) * 2.f / M - 1,
                       d = std::sqrt(x * x + z * z);
-                glColor4f(cc.x, cc.y, cc.z, clampf(1.05f - d * 1.1f, 0, 1) * (.75f + .25f * G.rain));
+                glColor4f(cc.x, cc.y, cc.z, clampf(1.05f - d * 1.1f, 0, 1) * (.75f + .25f * greySky()) * (1 - .9f * G.fog));
                 glTexCoord2f(x * 2.2f + o, z * 2.2f + o * .4f);
                 glVertex3f(x * S, 330 * (1 - d * d * .45f), z * S);
             }
@@ -328,7 +334,7 @@ static void drawShadows(const Light &L) {
     V3 s(-L.dir.x / L.dir.y, 0, -L.dir.z / L.dir.y);
     float l = len(s);
     if (l > 2.6f) s = s * (2.6f / l);
-    float dark = mix(.20f, .46f, L.day) * (1 - .75f * G.rain);
+    float dark = mix(.20f, .46f, L.day) * (1 - .75f * greySky());
     glDisable(GL_LIGHTING);
     glColorMask(0, 0, 0, 0);
     glDepthMask(0);
@@ -634,11 +640,55 @@ static void shineAhead(const Light &L) {  // the player's headlights on people, 
     glLightf(GL_LIGHT1, GL_QUADRATIC_ATTENUATION, .002f);
     glEnable(GL_LIGHT1);
 }
+// Tells the renderer where the nearest cars and people were a frame ago, so that they stay sharp while they move.
+struct Was {
+    V3 at;
+    float yaw;
+    int frame;
+};
+static void queueMovers() {
+    static std::map<const void *, Was> was;
+    static int frameNo = 0;
+    struct Near {
+        float d;
+        const void *who;
+        V3 at, half;
+        float yaw;
+    };
+    std::vector<Near> all;
+    frameNo++;
+    for (const Car &c : G.cars) {
+        float d = dist2d(c.x, c.z, view.eye.x, view.eye.z);
+        const CarSpec &s = SPEC[c.type];
+        Near n = {d, &c, V3(c.x, c.y, c.z), V3(s.halfW + .25f, s.height + .25f, s.halfL + .15f), c.yaw};
+        if (c.active && d < 60 && visible(view, c.x, c.z, 4)) all.push_back(n);
+    }
+    for (const Ped &p : G.peds) {
+        float d = dist2d(p.x, p.z, view.eye.x, view.eye.z);
+        Near n = {d + 4, &p, V3(p.x, p.y + .13f, p.z), V3(.5f, 2, .5f), p.yaw};
+        if (p.active && d < 25 && visible(view, p.x, p.z, 2)) all.push_back(n);
+    }
+    if (G.pl.car < 0) {
+        Near n = {0, &G.pl, V3(G.pl.x, G.pl.y + .12f, G.pl.z), V3(.5f, 2, .5f), G.pl.yaw};
+        all.push_back(n);
+    }
+    std::sort(all.begin(), all.end(), [](const Near &a, const Near &b) { return a.d < b.d; });
+    for (size_t i = 0; i < all.size(); i++) {
+        const Near &n = all[i];
+        Was &w = was[n.who];
+        if (i < 8 && w.frame == frameNo - 1 && dist2d(w.at.x, w.at.z, n.at.x, n.at.z) < 6)
+            movingBox(n.at, n.yaw, w.at, w.yaw, n.half);
+        w.at = n.at;
+        w.yaw = n.yaw;
+        w.frame = frameNo;
+    }
+}
 static void renderWorld() {
     peopleFrame();
     Light L = lightNow();
     if (quality != Q_CLASSIC) {
         queueLights(L);
+        queueMovers();
         ScenePasses p = {drawSky, passGround, passMarks, passSolids, passGlows};
         renderModern(L, view, G.mode == M_TITLE ? 50 : fov, winW, winH, G.time, G.rain, p);
         if (quality != Q_CLASSIC) return;
@@ -672,7 +722,7 @@ static void renderWorld() {
     glEnable(GL_FOG);
     glFogi(GL_FOG_MODE, GL_LINEAR);
     glFogfv(GL_FOG_COLOR, fogc);
-    glFogf(GL_FOG_START, mix(140.f, 20.f, G.rain));
+    glFogf(GL_FOG_START, view.fogStart);
     glFogf(GL_FOG_END, view.fogEnd);
     glHint(GL_FOG_HINT, GL_NICEST);
     glEnable(GL_DEPTH_TEST);
@@ -735,7 +785,7 @@ static void updateSound() {
 }
 // Steps the graphics down once if the computer can't keep up. G changes it back.
 static void watchSpeed() {
-    static int since = 0, frames = 0;
+    static int since = 0, frames = 0, slow = 0;
     static bool done = false;
     int now = glutGet(GLUT_ELAPSED_TIME);
     if (done || quality == Q_CLASSIC || G.mode != M_PLAY || now - since > 1000 * 20) {
@@ -748,7 +798,9 @@ static void watchSpeed() {
     float fps = frames * 1000.f / (now - since);
     since = now;
     frames = 0;
-    if (fps > 24) return;
+    slow = fps > 24 ? 0 : slow + 1;
+    if (slow < 2) return;  // one slow moment is only loading
+    slow = 0;
     quality = quality == Q_FULL ? Q_FAST : Q_CLASSIC;
     if (quality == Q_CLASSIC) done = true;
     G.note = quality == Q_FAST ? "Graphics set to fast. G changes it" : "Graphics set to classic. G changes it";
@@ -756,16 +808,20 @@ static void watchSpeed() {
 }
 static const char *SETTINGS = "portcalder-settings.sav";
 static void loadSettings() {
-    int on = 0;
+    char name[32];
+    int v;
     if (FILE *f = std::fopen(SETTINGS, "r")) {
-        if (std::fscanf(f, "limit60 %d", &on) != 1) on = 0;
+        while (std::fscanf(f, "%31s %d", name, &v) == 2) {
+            if (!std::strcmp(name, "limit60")) limit60 = v != 0;
+            if (!std::strcmp(name, "fullscreen")) fullscreen = v != 0;
+            if (!std::strcmp(name, "weather") && v >= 0 && v < W_KINDS) setWeather(v);
+        }
         std::fclose(f);
     }
-    limit60 = on != 0;
 }
 static void saveSettings() {
     if (FILE *f = std::fopen(SETTINGS, "w")) {
-        std::fprintf(f, "limit60 %d\n", (int)limit60);
+        std::fprintf(f, "limit60 %d\nfullscreen %d\nweather %d\n", (int)limit60, (int)fullscreen, weather);
         std::fclose(f);
     }
 }
@@ -822,6 +878,12 @@ static void changeMap(int by) {
     newGame();
     haveCam = false;
 }
+static void chooseWeather(int kind) {
+    setWeather(kind);
+    saveSettings();
+    G.note = std::string("Weather: ") + WEATHER_NAMES[kind];
+    G.noteTime = 3;
+}
 static void keyDown(unsigned char k, int, int) {
     shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
     k = (unsigned char)std::tolower(k);
@@ -854,6 +916,7 @@ static void keyDown(unsigned char k, int, int) {
             G.mode = M_PAUSE;
         applyCursor();
     }
+    if (k == 'b') chooseWeather((weather + 1) % W_KINDS);
     if (G.mode == M_PAUSE) {
         if (k == 13) {
             G.mode = M_PLAY;
@@ -909,6 +972,7 @@ static void specDown(int k, int, int) {
     if (k == GLUT_KEY_F3) showSpeed = !showSpeed;
     if (k == GLUT_KEY_F11) {
         fullscreen = !fullscreen;
+        saveSettings();
         if (fullscreen)
             glutFullScreen();
         else {
@@ -921,7 +985,11 @@ static void specUp(int k, int, int) {
     if (k >= 0 && k < 256) special[k] = false;
     if (k == 0x70 || k == 0x71) shiftHeld = false;
 }
-static void mouseBtn(int b, int s, int, int) {
+static void mouseBtn(int b, int s, int x, int y) {
+    if (G.mode == M_PAUSE && b == GLUT_LEFT_BUTTON && s == GLUT_DOWN) {
+        int kind = weatherButtonAt((float)x, (float)y, winW, winH);
+        if (kind >= 0) chooseWeather(kind);
+    }
     if (b == GLUT_LEFT_BUTTON) mouseFire = s == GLUT_DOWN && G.mode == M_PLAY;
     if (b == GLUT_RIGHT_BUTTON) mouseAim = s == GLUT_DOWN && G.mode == M_PLAY;
     if ((b == 3 || b == 4) && s == GLUT_DOWN && G.mode == M_PLAY && G.shop < 0) nextGun(b == 3 ? -1 : 1);
@@ -955,6 +1023,7 @@ static Input readInput() {
     return in;
 }
 static void step(float dt) {
+    if (G.mode == M_PAUSE) moveWeather(dt);  // so that a choice shows at once
     if (G.mode == M_PAUSE || bigMap) return;
     Input in = G.mode == M_TITLE ? Input() : botMode ? botInput() : readInput();
     updateGame(in, dt);
@@ -1108,6 +1177,7 @@ int main(int argc, char **argv) {
     const char *city = "", *wav = 0, *shot = 0, *scene = "walk";
     bool full = false, fast = false;
     float hour = -1, px = -1e6f, pz = 0, yaw = 9, secs = 4, pick = C_WAGON, turn = .6f;
+    int frames = 0, sky = 0;
     bool check = false, bot = false, rain = false, map = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -1130,6 +1200,10 @@ int main(int argc, char **argv) {
                 pick = (float)std::atof(argv[++i]);
             else if (a == "--turn")
                 turn = (float)std::atof(argv[++i]);
+            else if (a == "--weather")
+                sky = std::atoi(argv[++i]);
+            else if (a == "--frames")
+                frames = std::atoi(argv[++i]);
             else if (a == "--hour")
                 hour = (float)std::atof(argv[++i]);
             else if (a == "--secs")
@@ -1171,7 +1245,11 @@ int main(int argc, char **argv) {
         }
         if (yaw < 9) G.camYaw = G.pl.yaw = yaw;
         if (hour >= 0) G.clock = hour;
-        if (rain) G.rain = G.rainGoal = 1;
+        if (rain) sky = W_RAIN;
+        if (sky) {
+            setWeather(sky);
+            moveWeather(0, true);
+        }
         if (s != "title") {
             startPlay();
             botMode = s == "bot" || s == "heat";
@@ -1320,7 +1398,13 @@ int main(int argc, char **argv) {
             view.up = cross(view.right, view.fwd);
             quiet = true;
         }
-        for (int k = 0; k < 5; k++) renderWorld();
+        for (int k = 0; k < std::max(5, frames); k++) {
+            if (k && k < frames && !quiet) {  // --frames N: the last N frames as in a running game
+                step(1 / 60.f);
+                updateCamera(1 / 60.f);
+            }
+            renderWorld();
+        }
         int t0 = glutGet(GLUT_ELAPSED_TIME);
         renderWorld();
         if (s != "cars" && s != "lamps") drawHud(winW, winH, bigMap);
@@ -1348,6 +1432,7 @@ int main(int argc, char **argv) {
     glutWindowStatusFunc(windowStatus);
     loadSettings();
     screenSync(limit60);
+    if (fullscreen) glutFullScreen();
 #ifdef _WIN32
     timeBeginPeriod(1);  // so that the 60 fps limit can wait in small steps
 #endif

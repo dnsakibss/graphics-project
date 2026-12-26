@@ -2133,9 +2133,25 @@ static void updateHeat(float dt) {
 }
 
 // ---------- main update ----------
+const char *const WEATHER_NAMES[W_KINDS] = {"Automatic", "Clear", "Cloudy", "Rain", "Fog"};
+int weather = W_AUTO;
+void setWeather(int kind) {
+    weather = kind;
+    if (kind != W_AUTO) G.sky = kind;
+}
+void moveWeather(float dt, bool atOnce) {
+    float d = atOnce ? 1 : dt * (weather == W_AUTO ? .12f : .6f);
+    G.rain += clampf((G.sky == W_RAIN) - G.rain, -d, d);
+    G.cloud += clampf((G.sky == W_CLOUDY) - G.cloud, -d, d);
+    G.fog += clampf((G.sky == W_FOG) - G.fog, -d, d);
+}
 void newGame() {
     writeMissions();
     G = Game();
+    if (weather != W_AUTO) {
+        G.sky = weather;
+        moveWeather(0, true);
+    }
     prevIn = Input();
     G.pl.look = {V3(.72f, .50f, .36f), V3(.10f, .50f, .54f), V3(.20f, .21f, .27f), V3(.14f, .09f, .10f), true, 0};
     for (Spot &s : spots) s.car = -1;
@@ -2189,8 +2205,12 @@ void updateGame(const Input &pressed, float dt) {
     G.sayTime -= dt;
     G.noteTime -= dt;
     G.prompt.clear();
-    if (rng.f() < dt / 150) G.rainGoal = G.rainGoal > 0 ? 0 : (rng.f() < .5f ? 1.f : 0);
-    G.rain += clampf(G.rainGoal - G.rain, -.12f * dt, .12f * dt);
+    if (rng.f() < dt / 150) {  // the weather changes by itself every few minutes
+        float r = rng.f();
+        int next = r < .35f ? W_RAIN : r < .55f ? W_CLOUDY : r < .65f ? W_FOG : W_CLEAR;
+        if (weather == W_AUTO) G.sky = G.sky == W_CLEAR ? next : W_CLEAR;
+    }
+    moveWeather(dt);
     static float acc = 0;
     acc += dt;
     if (acc > .12f) {
