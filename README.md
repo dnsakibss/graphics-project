@@ -1,47 +1,39 @@
 # Port Calder
 
-An original open-world driving game written in C++ with GLUT and OpenGL. Drive a courier's Toyota Corolla Fielder through real Dhaka streets, or play the first story in the invented harbor city of Port Calder. Buildings, people, textures and sounds are made by the code. The data files are the street maps and the car models.
+**An open-world driving game set in real Bangladeshi streets, written in C++ with GLUT and OpenGL.**
 
-## Maps
+![The Fielder driving under the long flyover in Chattogram](docs/chattogram.jpg)
 
-Pick a map on the title screen with the left and right arrow keys.
+Drive a courier's Toyota Corolla Fielder through Dhaka, Chattogram and Sylhet, or play the first story in the invented harbor city of Port Calder. Take jobs, dodge rickshaws and buses, borrow other cars and lose the police.
 
-| Map | What is in it |
+[Play it on Windows](#play-it-on-windows) · [Build it in Code::Blocks](#build-it-in-codeblocks) · [Controls](#controls) · [Cars](#cars) · [Maps](#maps)
+
+## Pictures
+
+| | |
 | --- | --- |
-| Dhanmondi and Mohammadpur | Real streets, building outlines and the lake, from Satmasjid Road to Bosila |
-| Kuril and Bashundhara | Real streets, building outlines, the Kuril flyover and the expressways |
-| Chattogram | GEC, Tiger Pass and Lalkhan Bazar with the long flyover. The ground is flat, without the real hills |
-| Sylhet | Zindabazar and Ambarkhana, with the Surma river and its bridges |
-| Port Calder | The original invented city |
+| ![Traffic near Kuril in the morning](docs/kuril-day.jpg) Kuril, Dhaka, by day | ![Shop signs lit up in Dhanmondi](docs/dhanmondi-evening.jpg) Dhanmondi, Dhaka, in the evening |
+| ![Street lamps near Kuril at night](docs/kuril-night.jpg) Kuril, Dhaka, at night | ![A street corner in Sylhet](docs/sylhet.jpg) Sylhet |
 
-Street names, street shapes and building outlines are real. Shop signs, characters and stories are invented, and the facades are generated, so buildings do not look like the real ones.
+![Neon signs reflected in the road in Port Calder](docs/port-calder.jpg)
 
-Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` turns that data into the files in `maps/`. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
+Port Calder, the invented city
 
-The program looks for the `maps` folder beside itself and up to three folders up. Without it, only Port Calder can be played.
+## What is in it
 
-## Cars
-
-Toyota Corolla Fielder, Prius, Camry, Corolla, Supra, Hilux, Land Cruiser and Fortuner, Honda Fit, Civic and CR-V, Nissan X-Trail, Suzuki Swift and Carry, BMW 3 Series, plus CNGs, rickshaws and buses. The Fielder was modeled from photos for this game. The other cars are models that their authors share under CC BY 4.0, listed in [cars/CREDITS.md](cars/CREDITS.md). Keep that list with the game if you share it. The names belong to the car makers, who have no part in this project.
-
-The game reads the models from the `cars` folder. If the folder is missing, it draws simpler cars instead.
+- Four maps of real streets in Dhaka, Chattogram and Sylhet, and one invented city
+- 15 detailed car models, plus CNGs, cycle rickshaws and city buses
+- Five story jobs on each map, then endless timed deliveries
+- Traffic, traffic lights, pedestrians and police who chase you
+- Day and night, road reflections, glowing signs and real-time shadows
+- Engine sounds and radio stations made by the code while you play
 
 ## Play it on Windows
 
-Open `bin/Win64` and run `PortCalder.exe`. Keep `libfreeglut.dll` in the same folder.
+1. Press **Code**, then **Download ZIP** at the top of this page, and unzip it.
+2. Open `bin/Win64` and run `PortCalder.exe`.
 
-## Build it in Code::Blocks
-
-1. Open `PortCalder.cbp`.
-2. Pick the `Win64` build target. Use `Win32` if your compiler is an older 32-bit MinGW.
-3. Press F9 to build and run.
-
-freeglut is already in the project, so there is nothing else to install. If you see "cannot find" or "incompatible" errors about freeglut, switch to the other target. If Windows can't run the build because `g++` is missing, install the Code::Blocks package whose name includes `mingw`.
-
-## Build it elsewhere
-
-- Linux: `sudo apt install g++ cmake freeglut3-dev`, then `cmake -S . -B build && cmake --build build && ./build/portcalder`
-- Mac: install CMake and run the same `cmake` commands. GLUT comes with macOS. This has not been tested on a Mac.
+Keep all the folders together. The program needs `libfreeglut.dll` beside it, and it reads the streets from `maps` and the cars from `cars`.
 
 ## Controls
 
@@ -69,13 +61,60 @@ freeglut is already in the project, so there is nothing else to install. If you 
 - To lose the patrol, stay out of sight for a while, or stop under the respray garage canopy ($100, which also repairs the car).
 - Progress and cash are saved after each job, separately for each map.
 
+## Cars
+
+![All the cars in the game: Prius, Camry, Corolla taxi, Supra, Hilux, Land Cruiser, Fortuner police car, Honda Fit, Civic, CR-V, X-Trail, Swift, Carry, BMW 3 Series and the Fielder](docs/cars.jpg)
+
+### The Fielder
+
+The car you start with is a silver Toyota Corolla Fielder.
+
+![The Fielder model from the front and back, and the same car in the game](docs/fielder.jpg)
+
+### All cars
+
+Toyota Corolla Fielder, Prius, Camry, Corolla, Supra, Hilux, Land Cruiser and Fortuner, Honda Fit, Civic and CR-V, Nissan X-Trail, Suzuki Swift and Carry, BMW 3 Series, plus CNGs, rickshaws and buses. The Fielder was modeled from photos for this game. The other cars are models that their authors share under CC BY 4.0, listed in [cars/CREDITS.md](cars/CREDITS.md). Keep that list with the game if you share it. The names belong to the car makers, who have no part in this project.
+
+The game reads the models from the `cars` folder. If the folder is missing, it draws simpler cars instead.
+
+## Maps
+
+Pick a map on the title screen with the left and right arrow keys.
+
+| Map | What is in it |
+| --- | --- |
+| Dhanmondi and Mohammadpur | Real streets, building outlines and the lake, from Satmasjid Road to Bosila |
+| Kuril and Bashundhara | Real streets, building outlines, the Kuril flyover and the expressways |
+| Chattogram | GEC, Tiger Pass and Lalkhan Bazar with the long flyover. The ground is flat, without the real hills |
+| Sylhet | Zindabazar and Ambarkhana, with the Surma river and its bridges |
+| Port Calder | The original invented city |
+
+Street names, street shapes and building outlines are real. Shop signs, characters and stories are invented, and the facades are generated, so buildings do not look like the real ones.
+
+Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` turns that data into the files in `maps/`. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
+
+The program looks for the `maps` folder beside itself and up to three folders up. Without it, only Port Calder can be played.
+
 ## Graphics
 
 The full mode needs OpenGL 3.3, which almost every PC from the last ten years has. The game drops to a lighter mode by itself if the computer can't keep up, and to the classic look if shaders are missing.
 
 - Procedural instancing: every building is built from copies of one cube, including sills, balconies and air conditioners
-- PBR materials: brick, plaster, concrete, rusty steel and scratched car paint, all generated by the code
+- PBR materials: brick, plaster, concrete, rusty steel and car paint, all generated by the code
 - Planar reflections on the roads, bloom on signs, windows and lamps, volumetric light, shadow mapping and color grading
+
+## Build it in Code::Blocks
+
+1. Open `PortCalder.cbp`.
+2. Pick the `Win64` build target. Use `Win32` if your compiler is an older 32-bit MinGW.
+3. Press F9 to build and run.
+
+freeglut is already in the project, so there is nothing else to install. If you see "cannot find" or "incompatible" errors about freeglut, switch to the other target. If Windows can't run the build because `g++` is missing, install the Code::Blocks package whose name includes `mingw`.
+
+## Build it elsewhere
+
+- Linux: `sudo apt install g++ cmake freeglut3-dev`, then `cmake -S . -B build && cmake --build build && ./build/portcalder`
+- Mac: install CMake and run the same `cmake` commands. GLUT comes with macOS. This has not been tested on a Mac.
 
 ## Where things are
 
