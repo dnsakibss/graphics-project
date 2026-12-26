@@ -56,7 +56,12 @@ static GLuint readMesh(FILE *f, bool &ok, std::vector<V3> *skin = 0) {
             glBegin(GL_TRIANGLES);
             for (size_t i = 0, n = p.i16.size() + p.i32.size(); i < n; i++) {
                 const PackedVertex &v = p.v[p.i16.empty() ? p.i32[i] : p.i16[i]];
-                if (!pass) glColor3ubv(v.c);
+                // The gaps between panels, colour 20 in the files, are thinner than a pixel from behind the car. In
+                // near black they break up into dashes, so they are drawn as a soft line.
+                if (!pass && p.mat == MAT_CLOTH && v.c[0] == 20)
+                    glColor3f(.36f, .37f, .38f);
+                else if (!pass)
+                    glColor3ubv(v.c);
                 glNormal3f(v.n[0] / 127.f, v.n[1] / 127.f, v.n[2] / 127.f);
                 glVertex3f(v.p[0] / 8000.f, v.p[1] / 8000.f, v.p[2] / 8000.f);
                 if (skin) skin->push_back(V3(v.p[0] / 8000.f, v.p[1] / 8000.f, v.p[2] / 8000.f));

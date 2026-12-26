@@ -15,7 +15,7 @@ static bool keys[256], special[256], mouseFire, mouseAim, bigMap, wantMouse = tr
 static bool botMode, quiet, shaders;
 static float camDist = 5, lookIdle = 9, fov = 62;
 static int skipWarp;
-static bool showSpeed, limit60, hidden;
+static bool showSpeed = true, limit60, hidden;
 static double lastTime;
 static View view;
 static V3 camPos;
@@ -254,7 +254,7 @@ static void drawActors(Pass pass, const View &view) {
         placeCar(c);
         V3 pc = c.health <= 0 ? V3(.10f, .10f, .10f) : c.paint;
         lit(true);
-        drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel, shadow ? 99 : pass == PASS_MIRROR ? d * 2 : d);
+        drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel, shadow ? 99 : pass == PASS_MIRROR ? d * 4 : d);
         if (!shadow && d < 34) drawPlates(c.type, c.plate, d);
         if (!shadow && d < 130) drawLampLight(c, lightNow().night);
         if (c.type == C_RICKSHAW || c.type == C_CNG) {  // open vehicles show who is inside
@@ -643,6 +643,7 @@ static void renderWorld() {
         renderModern(L, view, G.mode == M_TITLE ? 50 : fov, winW, winH, G.time, G.rain, p);
         if (quality != Q_CLASSIC) return;
     }
+    lineScale = winH / 720.f;
     glViewport(0, 0, winW, winH);
     glClearColor(L.horizon.x, L.horizon.y, L.horizon.z, 1);
     glDepthMask(1);
@@ -753,6 +754,21 @@ static void watchSpeed() {
     G.note = quality == Q_FAST ? "Graphics set to fast. G changes it" : "Graphics set to classic. G changes it";
     G.noteTime = 5;
 }
+static const char *SETTINGS = "portcalder-settings.sav";
+static void loadSettings() {
+    int on = 0;
+    if (FILE *f = std::fopen(SETTINGS, "r")) {
+        if (std::fscanf(f, "limit60 %d", &on) != 1) on = 0;
+        std::fclose(f);
+    }
+    limit60 = on != 0;
+}
+static void saveSettings() {
+    if (FILE *f = std::fopen(SETTINGS, "w")) {
+        std::fprintf(f, "limit60 %d\n", (int)limit60);
+        std::fclose(f);
+    }
+}
 static double seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -764,8 +780,9 @@ static void countFrames() {  // twice a second
     if (now - since < .5) return;
     float fps = frames / (now - since), ms = gpuMs();
     char b[96] = "";
+    int rows = quality == Q_CLASSIC ? winH : sceneHeight();
     if (showSpeed && ms > 0)
-        std::snprintf(b, sizeof b, "%.0f fps   GPU %.1f ms a frame, %.0f%% busy", fps, ms, std::min(100.f, ms * fps / 10));
+        std::snprintf(b, sizeof b, "%.0f fps   GPU %.1f ms, %.0f%% busy   %d lines", fps, ms, std::min(100.f, ms * fps / 10), rows);
     else if (showSpeed)
         std::snprintf(b, sizeof b, "%.0f fps", fps);
     speedText = b;
@@ -865,6 +882,7 @@ static void keyDown(unsigned char k, int, int) {
     if (k == 'l') {
         limit60 = !limit60;
         screenSync(limit60);
+        saveSettings();
         G.note = limit60 ? "60 fps limit on" : "No fps limit";
         G.noteTime = 3;
     }
@@ -894,7 +912,7 @@ static void specDown(int k, int, int) {
         if (fullscreen)
             glutFullScreen();
         else {
-            glutReshapeWindow(1280, 720);
+            glutReshapeWindow((int)(1280 * screenScale), (int)(720 * screenScale));
             glutPositionWindow(80, 60);
         }
     }
@@ -915,7 +933,8 @@ static void mouseMove(int x, int y) {
     if (skipWarp > 0)
         skipWarp--;
     else {
-        float slow = fov < 30 ? .3f : fov < 52 ? .65f : 1;  // finer while aiming
+        float slow = fov < 30 ? .3f : fov < 52 ? .65f : 1;
+        slow /= screenScale;  // finer while aiming
         G.camYaw -= dx * .0026f * slow;
         G.camPitch += dy * .0022f * slow;
         lookIdle = 0;
@@ -1058,9 +1077,31 @@ static void savePpm(const char *path) {
     for (int y = winH - 1; y >= 0; y--) std::fwrite(&px[y * winW * 3], 3, winW, f);
     std::fclose(f);
 }
+// Without this Windows draws the game small and stretches it on screens with display scaling, which looks jagged.
+static void useRealPixels() {
+#ifdef _WIN32
+    typedef BOOL(WINAPI * Fn)();
+    Fn f = (Fn)(void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
+    if (f) f();
+    HDC dc = GetDC(0);
+    screenScale = clampf(GetDeviceCaps(dc, LOGPIXELSX) / 96.f, 1, 3);
+    ReleaseDC(0, dc);
+#endif
+}
 int main(int argc, char **argv) {
+    useRealPixels();
+    for (int i = 1; i + 1 < argc; i++)
+        if (!std::strcmp(argv[i], "--dpi")) screenScale = (float)std::atof(argv[i + 1]);  // for tests
+    winW = (int)(winW * screenScale);
+    winH = (int)(winH * screenScale);
     glutInit(&argc, argv);
-    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_STENCIL | GLUT_MULTISAMPLE);
+    // pixels this small need no extra samples, and those would cost a lot of memory traffic
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_STENCIL | (screenScale < 1.5f ? GLUT_MULTISAMPLE : 0));
+    float fit = std::min(1.f, std::min(glutGet(GLUT_SCREEN_WIDTH) * .95f / winW, glutGet(GLUT_SCREEN_HEIGHT) * .88f / winH));
+    for (int i = 1; i < argc; i++)
+        if (!std::strcmp(argv[i], "--shot")) fit = 1;
+    winW = (int)(winW * fit);
+    winH = (int)(winH * fit);
     glutInitWindowSize(winW, winH);
     glutCreateWindow("Port Calder");
     glEnable(GL_MULTISAMPLE);
@@ -1305,7 +1346,8 @@ int main(int argc, char **argv) {
     glutSetKeyRepeat(GLUT_KEY_REPEAT_OFF);
     glutIgnoreKeyRepeat(1);
     glutWindowStatusFunc(windowStatus);
-    screenSync(false);
+    loadSettings();
+    screenSync(limit60);
 #ifdef _WIN32
     timeBeginPeriod(1);  // so that the 60 fps limit can wait in small steps
 #endif

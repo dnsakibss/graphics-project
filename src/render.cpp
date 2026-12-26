@@ -6,9 +6,11 @@
 #endif
 Quality quality = Q_FULL;
 bool modern = false;
+float screenScale = 1, lineScale = 1;
 static std::vector<Inst> insts;
 struct Batch {
-    int base, nb, nd;
+    int base, nb, nd, thin;  // thin: how many of the nd, or of late, are bars and poles; they come last
+    int lateThin;
     float x, z, r;
     std::vector<Inst> late;  // detail that arrived after the batch was made
     GLuint vbo;
@@ -27,16 +29,26 @@ void clearBatches() {
 int instanceCount() {
     return (int)insts.size();
 }
+static bool isThin(const Inst &i) {  // a window bar or a drain pipe: at least two sides under 6 cm
+    return (i.sx < .06f) + (i.sy < .06f) + (i.sz < .06f) > 1;
+}
+static int thinLast(std::vector<Inst> &d) {
+    std::vector<Inst>::iterator m = std::stable_partition(d.begin(), d.end(), [](const Inst &i) { return !isThin(i); });
+    return (int)(d.end() - m);
+}
 int addBatch(const std::vector<Inst> &b, const std::vector<Inst> &d, float x, float z, float r) {
-    Batch q = {(int)insts.size(), (int)b.size(), (int)d.size(), x, z, r, std::vector<Inst>(), 0, false};
+    std::vector<Inst> s = d;
+    int thin = thinLast(s);
+    Batch q = {(int)insts.size(), (int)b.size(), (int)s.size(), thin, 0, x, z, r, std::vector<Inst>(), 0, false};
     insts.insert(insts.end(), b.begin(), b.end());
-    insts.insert(insts.end(), d.begin(), d.end());
+    insts.insert(insts.end(), s.begin(), s.end());
     batches.push_back(q);
     instDirty = true;
     return (int)batches.size() - 1;
 }
 void setDetail(int i, const std::vector<Inst> &d) {
     batches[i].late = d;
+    batches[i].lateThin = thinLast(batches[i].late);
     batches[i].stale = true;
 }
 #ifdef __APPLE__
@@ -49,6 +61,9 @@ float gpuMs() {
     return 0;
 }
 void screenSync(bool) {}
+int sceneHeight() {
+    return 0;
+}
 void renderModern(const Light &, const View &, float, int, int, float, float, const ScenePasses &) {}
 void useTex(GLuint id) {
     if (id) {
@@ -88,8 +103,7 @@ typedef std::ptrdiff_t GxSize;
                                     void, VertexAttribPointer,                                                         \
                                     (GLuint, GLint, GLenum, GLboolean, GLsizei,                                        \
                                      const void *)) X(void, VertexAttribDivisor, (GLuint, GLuint))                     \
-                                    X(void, DrawArraysInstanced,                                                       \
-                                      (GLenum, GLint, GLsizei, GLsizei)) X(void, GenFramebuffers, (GLsizei, GLuint *)) \
+                                    X(void, GenFramebuffers, (GLsizei, GLuint *)) \
                                         X(void, BindFramebuffer, (GLenum, GLuint))                                     \
                                             X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))     \
                                                 X(GLenum, CheckFramebufferStatus,                                      \
@@ -101,6 +115,7 @@ typedef std::ptrdiff_t GxSize;
                                                             X(void, TexSubImage3D,                                     \
                                                               (GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei,   \
                                                                GLsizei, GLenum, GLenum, const void *))                 \
+    X(void, DrawElementsInstanced, (GLenum, GLsizei, GLenum, const void *, GLsizei))                                   \
     X(void, GenQueries, (GLsizei, GLuint *)) X(void, BeginQuery, (GLenum, GLuint)) X(void, EndQuery, (GLenum))         \
     X(void, GetQueryObjectuiv, (GLuint, GLenum, GLuint *))
 #define X(r, n, a)                \
@@ -441,12 +456,14 @@ static bool make(Target &t, int w, int h, bool hdr, bool depth) {
 }
 static int tw, th;
 static Quality tq;
+static float detail = 1, td;  // how much sharper than one picture pixel per scaled screen pixel, up to screenScale
 static bool targets(int w, int h) {
-    if (w == tw && h == th && quality == tq) return true;
+    if (w == tw && h == th && quality == tq && detail == td) return true;
     tw = w;
     th = h;
     tq = quality;
-    float s = quality == Q_FULL ? 1.f : .75f;
+    td = detail;
+    float s = (quality == Q_FULL ? 1.f : .75f) * detail / screenScale;
     int W = (int)(w * s), H = (int)(h * s);
     bool ok = make(scene, W, H, true, true) && make(refl, W / 2, H / 2, true, true) &&
               make(vol, W / 2, H / 2, true, false) && make(ldr, W, H, false, false);
@@ -501,11 +518,15 @@ bool initRenderer() {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, w);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     std::vector<float> c;
+    std::vector<unsigned short> ix;
     for (int ax = 0; ax < 3; ax++)
         for (int s = -1; s <= 1; s += 2) {
             if (ax == 1 && s < 0) continue;
-            static const float q[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
-            for (int i = 0; i < 6; i++) {
+            static const float q[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+            static const int turn[6] = {0, 1, 2, 0, 2, 3};
+            int first = (int)c.size() / 6;
+            for (int i = 0; i < 6; i++) ix.push_back((unsigned short)(first + turn[i]));
+            for (int i = 0; i < 4; i++) {
                 float p[3], n[3] = {0, 0, 0};
                 p[ax] = s * .5f;
                 p[(ax + 1) % 3] = q[i][0] * .5f;
@@ -523,6 +544,10 @@ bool initRenderer() {
     gxBindVertexArray(vao);
     gxBindBuffer(ABUF, cubeVbo);
     gxBufferData(ABUF, c.size() * 4, &c[0], STATIC);
+    GLuint cubeIx;
+    gxGenBuffers(1, &cubeIx);
+    gxBindBuffer(0x8893, cubeIx);  // stays with the vertex array
+    gxBufferData(0x8893, ix.size() * 2, &ix[0], STATIC);
     gxEnableVertexAttribArray(0);
     gxVertexAttribPointer(0, 3, GL_FLOAT, 0, 24, 0);
     gxEnableVertexAttribArray(1);
@@ -633,7 +658,10 @@ void lit(bool local) {
     gxUseProgram(pLit.id);
     gxUniform1i(pLit.u("uLocal"), local);
 }
-static void drawBatches(const View &v, float dd, bool depth) {
+static V3 viewer;  // the player's eye, also while the sun or the mirror looks
+static void drawBatches(const View &v, float dd, float thinTo, bool depth) {
+    const int CUBE = 30;
+    const GLenum SHORT = GL_UNSIGNED_SHORT;
     if (instDirty) {
         gxBindBuffer(ABUF, instVbo);
         gxBufferData(ABUF, insts.size() * sizeof(Inst), insts.empty() ? 0 : &insts[0], STATIC);
@@ -643,7 +671,7 @@ static void drawBatches(const View &v, float dd, bool depth) {
     order.clear();
     for (size_t i = 0; i < batches.size(); i++) {
         const Batch &b = batches[i];
-        if (visible(v, b.x, b.z, b.r)) order.push_back(std::make_pair(dist2d(b.x, b.z, v.eye.x, v.eye.z) - b.r, (int)i));
+        if (visible(v, b.x, b.z, b.r)) order.push_back(std::make_pair(dist2d(b.x, b.z, viewer.x, viewer.z) - b.r, (int)i));
     }
     std::sort(order.begin(), order.end());
     Prog &p = depth ? pDepthI : pInst;
@@ -653,11 +681,11 @@ static void drawBatches(const View &v, float dd, bool depth) {
     gxBindBuffer(ABUF, instVbo);
     for (size_t i = 0; i < order.size(); i++) {
         Batch &b = batches[order[i].second];
-        bool close = order[i].first < dd;
-        int n = b.nb + (close ? b.nd : 0);
+        bool close = order[i].first < dd, thin = order[i].first < thinTo;
+        int n = b.nb + (close ? b.nd - (thin ? 0 : b.thin) : 0);
         size_t o = b.base * sizeof(Inst);
         for (int k = 0; k < 3; k++) gxVertexAttribPointer(2 + k, 4, GL_FLOAT, 0, sizeof(Inst), (void *)(o + k * 16));
-        if (n) gxDrawArraysInstanced(GL_TRIANGLES, 0, 30, n);
+        if (n) gxDrawElementsInstanced(GL_TRIANGLES, CUBE, SHORT, 0, n);
         if (!close || (b.late.empty() && !b.stale)) continue;
         if (!b.vbo) gxGenBuffers(1, &b.vbo);
         gxBindBuffer(ABUF, b.vbo);
@@ -665,7 +693,8 @@ static void drawBatches(const View &v, float dd, bool depth) {
             gxBufferData(ABUF, b.late.size() * sizeof(Inst), b.late.empty() ? 0 : &b.late[0], STATIC);
         b.stale = false;
         for (int k = 0; k < 3; k++) gxVertexAttribPointer(2 + k, 4, GL_FLOAT, 0, sizeof(Inst), (void *)(size_t)(k * 16));
-        if (!b.late.empty()) gxDrawArraysInstanced(GL_TRIANGLES, 0, 30, (int)b.late.size());
+        n = (int)b.late.size() - (thin ? 0 : b.lateThin);
+        if (n) gxDrawElementsInstanced(GL_TRIANGLES, CUBE, SHORT, 0, n);
         gxBindBuffer(ABUF, instVbo);
     }
     gxBindVertexArray(0);
@@ -729,17 +758,17 @@ static void worldPass(const Light &L, const View &v, const ScenePasses &p, bool 
     glDisable(GL_BLEND);
     glDepthMask(1);
     glDepthFunc(GL_LEQUAL);
-    float detail = mirror ? 0 : quality == Q_FULL ? 170 : 90;
+    float parts = mirror ? 0 : quality == Q_FULL ? 170 : 90;
     if (!mirror) {  // depth of the buildings first: walls and streets behind them cost nothing after this
         glColorMask(0, 0, 0, 0);
-        drawBatches(v, 0, true);
+        drawBatches(v, 0, 0, true);
         glColorMask(1, 1, 1, 1);
         groundPass(L, v, p);
     }
     glDepthMask(1);
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_BLEND);
-    drawBatches(v, detail, false);
+    drawBatches(v, parts, quality == Q_FULL ? 60 : 35, false);
     p.solids(v, mirror ? PASS_MIRROR : PASS_MAIN);
     p.glows(L);
 }
@@ -776,6 +805,32 @@ void gpuTimer(bool begin) {
 float gpuMs() {
     return timerMs;
 }
+int sceneHeight() {
+    return scene.h;
+}
+// On a screen with display scaling the 3D picture gets as sharp as 60 fps with some room to spare allows. Where even
+// that is too slow it may go down to 80% of what Windows would show by stretching the window.
+static void tuneDetail() {
+    static int wait = 0;
+    static Quality was = Q_CLASSIC;
+    if (quality != was) {
+        was = quality;
+        wait = 90;
+        detail = 1;
+        return;
+    }
+    if (timerMs <= 0 || --wait > 0) return;
+    float up = std::min(detail * 1.15f, screenScale), grow = up / detail;
+    if (timerMs > 14 && detail > 1)
+        detail = std::max(1.f, detail / 1.15f);
+    else if (timerMs > 16 && detail > .8f)  // would miss 60 fps: a little softer keeps it smooth
+        detail = std::max(.8f, detail / 1.1f);
+    else if (up > detail && timerMs * grow * grow < 11.5f)
+        detail = up;
+    else
+        return;
+    wait = 90;
+}
 void screenSync(bool on) {
 #ifdef _WIN32
     typedef BOOL(APIENTRY * Fn)(int);
@@ -788,6 +843,7 @@ void screenSync(bool on) {
 }
 void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
                   const ScenePasses &p) {
+    tuneDetail();
     if (!targets(w, h)) {
         quality = Q_CLASSIC;
         return;
@@ -825,12 +881,13 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(2.2f, 4);
+    viewer = v.eye;
     View sv = v;
     sv.eye = c;
     sv.fwd = V3(0, -1, 0);
     sv.fogEnd = 230;
     common(pDepthI);
-    drawBatches(sv, 60, true);
+    drawBatches(sv, 60, 0, true);
     lit(false);
     p.solids(sv, PASS_SHADOW);
     glDisable(GL_POLYGON_OFFSET_FILL);
@@ -845,6 +902,7 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     fEye = V3(v.eye.x, -v.eye.y, v.eye.z);
     scrW = refl.w;
     scrH = refl.h;
+    lineScale = refl.h / 720.f;
     setView(mul(view, flip));
     gxBindFramebuffer(FB, refl.fb);
     glViewport(0, 0, refl.w, refl.h);
@@ -862,6 +920,7 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     fEye = v.eye;
     scrW = scene.w;
     scrH = scene.h;
+    lineScale = scene.h / 720.f;
     setView(view);
     bindTex(4, GL_TEXTURE_2D, refl.color);
     gxBindFramebuffer(FB, scene.fb);

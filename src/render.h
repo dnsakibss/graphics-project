@@ -50,6 +50,8 @@ struct ScenePasses {  // what main.cpp draws for each pass
 };
 enum Quality { Q_FULL, Q_FAST, Q_CLASSIC };
 extern Quality quality;
+extern float screenScale;  // Windows display scaling: 2 means 200%
+extern float lineScale;    // line widths are meant for a picture 720 pixels high
 extern bool modern;  // true while the shader path is drawing
 
 bool initRenderer();  // needs a GL context; false if shaders are not available
@@ -59,6 +61,7 @@ void clearBatches();
 int instanceCount();
 void gpuTimer(bool begin);  // around everything drawn in a frame
 void screenSync(bool on);  // wait for the monitor before showing a frame
+int sceneHeight();  // rows of the 3D picture, which may be smaller than the window
 float gpuMs();              // what the graphics chip needed for it, 0 if unknown
 void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
                   const ScenePasses &p);
