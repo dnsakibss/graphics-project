@@ -107,6 +107,9 @@ static bool roadClear(float x, float z, float r) {
     return true;
 }
 
+static bool inWater(float x, float z, float y) {  // not while a low bridge is under the feet
+    return isWater(x, z) && !(cityOn && roadGap(x, z, y + 1) < .3f);
+}
 static void carPhysics(Car &c, float dt) {
     updateBlink(c, dt);
     const CarSpec &s = SPEC[c.type];
@@ -191,7 +194,7 @@ static void carPhysics(Car &c, float dt) {
         }
         float rise = (ng - gh) / std::max(dt, 1e-4f);
         c.y = ng;
-        c.vy = ng > .02f && rise > 0 ? std::min(rise, 12.f) : 0;
+        c.vy = ng > .02f && rise > 0 ? std::min(rise, cityOn ? c.speed() * .1f : 12.f) : 0;
     }
     float hf = groundH(c.x + f.x * s.wheelZ, c.z + f.z * s.wheelZ, c.y),
           hb = groundH(c.x - f.x * s.wheelZ, c.z - f.z * s.wheelZ, c.y);
@@ -237,7 +240,7 @@ static void carPhysics(Car &c, float dt) {
                 c.vx *= .85f;
                 c.vz *= .85f;
                 c.health -= 3;
-                sparks(V3(l.x, 1, l.z), 10);
+                sparks(V3(l.x, l.y + 1, l.z), 10);
                 if (c.ai == AI_PLAYER) {
                     addHeat(.15f);
                     G.shake = .25f;
@@ -396,7 +399,7 @@ static bool canPass(const Car &c, float out) {
     return true;
 }
 static void followStreets(Car &c, const V3 *target, float cruise, bool lawful) {
-    const RouteField *field = target ? &routeField(*target) : 0;
+    const RouteField *field = target ? &routeField(*target, 1500 + 2.5f * std::max(0.f, dist2d(c.x, c.z, target->x, target->z) - 500)) : 0;
     int big = c.type == C_BUS ? 3 : 1;
     if (c.ways < 1) snapToRoad(c);
     if (target && c.ways == 1) {  // just joined the street: head the shorter way
@@ -722,7 +725,7 @@ static void knock(Ped &p, float vx, float vz, float up) {
     p.vy = up;
     p.y = std::max(p.y, .05f);
     if (havePeople()) {
-        fallGait(p.gait, p.look, V3(p.x, .13f, p.z), p.yaw, V3(vx, up, vz), rng.range(-3, 3));
+        fallGait(p.gait, p.look, V3(p.x, p.y + sole(), p.z), p.yaw, V3(vx, up, vz), rng.range(-3, 3));
         p.timer = rng.range(3.2f, 5);
     }
 }
@@ -822,12 +825,12 @@ static void updatePeds(float dt) {
             V3 m = ragMiddle(p.gait);
             p.x = m.x;
             p.z = m.z;
-            p.y = 0;
+            p.y = groundH(p.x, p.z);
             p.timer -= dt;
             if (p.health <= 0) {  // stays down until nobody is near
                 if (p.timer <= 0 && dist2d(p.x, p.z, pl.x, pl.z) > 30) p.active = false;
             } else if (p.timer <= 0) {
-                p.yaw = faced = riseGait(p.gait, V3(p.x, .13f, p.z));
+                p.yaw = faced = riseGait(p.gait, V3(p.x, groundH(p.x, p.z) + sole(), p.z));
                 p.state = PED_FLEE;
                 p.timer = 7;
             }
@@ -836,8 +839,9 @@ static void updatePeds(float dt) {
             p.z += p.vz * dt;
             p.vy -= 14 * dt;
             p.y += p.vy * dt;
-            if (p.y <= 0) {
-                p.y = 0;
+            float gh = groundH(p.x, p.z);
+            if (p.y <= gh) {
+                p.y = gh;
                 p.vy = p.vy < -3 ? -p.vy * .3f : 0;
                 p.vx *= std::exp(-5 * dt);
                 p.vz *= std::exp(-5 * dt);
@@ -875,6 +879,7 @@ static void updatePeds(float dt) {
             V3 f = fwdOf(p.yaw);
             p.x += f.x * sp * dt;
             p.z += f.z * sp * dt;
+            if (cityOn) p.y = groundH(p.x, p.z);
             if (p.state == PED_FLEE) {
                 V3 n;
                 if (pushOut(p.x, p.z, .4f, 1, &n)) p.yaw += dt * 5;
@@ -887,7 +892,7 @@ static void updatePeds(float dt) {
             if (c.active && std::fabs(c.x - p.x) < 9 && std::fabs(c.z - p.z) < 9) {
                 V3 f = fwdOf(c.yaw), r = rightOf(c.yaw);
                 float dx = p.x - c.x, dz = p.z - c.z, a = dx * f.x + dz * f.z, b = dx * r.x + dz * r.z, v = c.speed();
-                if (p.y < 1.2f && c.y < 1.5f && std::fabs(a) < SPEC[c.type].halfL + .3f &&
+                if (std::fabs(p.y - c.y) < 1.3f && std::fabs(a) < SPEC[c.type].halfL + .3f &&
                     std::fabs(b) < SPEC[c.type].halfW + .3f) {
                     if (v > 3 && p.state != PED_DOWN) {
                         knock(p, c.vx * .8f + r.x * b * 2, c.vz * .8f + r.z * b * 2, 2 + v * .14f);
@@ -975,6 +980,7 @@ static void cityWalkers() {
         p.look = randomLook();
         p.x = q.x;
         p.z = q.z;
+        p.y = groundH(p.x, p.z);
         p.pace = rng.range(1.0f, 1.7f);
         p.phase = rng.f() * 6;
         freshGait(p);
@@ -1898,6 +1904,7 @@ static void respawn(V3 at, const char *why) {
     G.capture = 0;
     G.camYaw = p.yaw = at.z < 200 ? 0 : PI;
     int fee = std::min(p.cash, 100);
+    p.y = groundH(p.x, p.z);
     p.cash -= fee;
     char b[64];
     std::snprintf(b, sizeof b, "Fees: $%d", fee);
@@ -1981,7 +1988,7 @@ static void updatePlayer(const Input &in, float dt) {
                 G.prompt = p.cash >= 100 ? "Stop here to respray and repair for $100" : "A respray costs $100";
             }
         }
-        if (c.y < 1 && isWater(c.x, c.z)) {
+        if (c.y < 1 && inWater(c.x, c.z, c.y)) {
             for (int i = 0; i < 20; i++)
                 puff(V3(c.x, .3f, c.z), V3(rng.range(-3, 3), rng.range(3, 7), rng.range(-3, 3)), 1, .5f, 1.5f,
                      V3(.85f, .95f, 1));
@@ -2061,7 +2068,7 @@ static void updatePlayer(const Input &in, float dt) {
     bool stepped = havePeople() ? std::floor(stepWas * 2) != std::floor(p.gait.cycle * 2) : before * std::sin(p.phase) < 0;
     if (run > .3f && p.y <= gh + .05f && stepped) soundPlay(S_STEP, in.sprint ? .55f : .32f);
     pushOut(p.x, p.z, .38f, p.y + .3f, 0);
-    if (p.y < 1 && isWater(p.x, p.z)) {
+    if (p.y < 1 && inWater(p.x, p.z, p.y)) {
         p.x -= p.vx * dt * 1.05f;
         p.z -= p.vz * dt * 1.05f;
         p.vx = p.vz = 0;
@@ -2185,6 +2192,44 @@ void newGame() {
     }
     for (int i = 0; i < (cityOn ? 160 : 90); i++) populate();
     depotGoal();
+}
+// Puts the player, and the car they sit in, on the street at one of the places of the spawn menu.
+void goToPlace(int i) {
+    if (i < 0 || i >= (int)spawnPlaces.size() || G.mode != M_PLAY) return;
+    const SpawnPlace &s = spawnPlaces[i];
+    Player &p = G.pl;
+    float at = 0;
+    int e = nearRoad(s.x, s.z, s.name.find("Bridge") != std::string::npos ? 8.f : 0.f, &at, 0, s.rank);
+    if (e < 0) return;
+    Way w = wayOf(e * 2);
+    at = clampf(at, std::min(3.f, w.len / 2), std::max(w.len - 3, w.len / 2));
+    V3 q = wayPoint(e * 2, at, p.car >= 0 ? laneOffset(e * 2, 0) : (w.half + (w.e->deck ? -.7f : .8f)) * cityHand);
+    if (p.car < 0 && !w.e->deck && insideBuilding(q.x, 1, q.z)) q = wayPoint(e * 2, at, (w.half - .6f) * cityHand);
+    for (Car &c : G.cars)
+        if (c.active && (p.car < 0 || &c != &G.cars[p.car]) && dist2d(c.x, c.z, q.x, q.z) < 14) {
+            c.active = false;
+            for (Spot &o : spots)
+                if (o.car == (int)(&c - &G.cars[0])) o.car = -1;
+        }
+    p.x = q.x;
+    p.z = q.z;
+    p.y = q.y;
+    p.vx = p.vz = p.vy = 0;
+    p.yaw = G.camYaw = std::atan2(w.dx, w.dz);
+    if (p.car >= 0) {
+        Car &c = G.cars[p.car];
+        c.x = q.x;
+        c.y = q.y;
+        c.z = q.z;
+        c.yaw = p.yaw;
+        c.vx = c.vz = c.vy = c.spin = 0;
+    }
+    G.heat = G.capture = 0;
+    float t = G.time;
+    G.time = 0;  // fill the streets at once, also where the player looks
+    for (int k = 0; k < 160; k++) populate();
+    G.time = t;
+    notify(s.name);
 }
 void startPlay() {
     G.mode = M_PLAY;
@@ -2435,6 +2480,7 @@ Input botInput() {
             G.camYaw += sgn * 1.7f;
         }
         in.fwd = 1;
+        in.jump = cityOn && std::fmod(still, 1.2f) < .1f && still > 2;
         in.sprint = true;
         return in;
     }

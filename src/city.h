@@ -17,6 +17,7 @@ struct RoadEdge {
     bool oneway;
     int deck, name;
     float len, dx, dz;
+    bool bank;  // on an embankment or on the ramp to one: raised, with sloping sides instead of walls
 };
 // A directed street is edge * 2, plus 1 when driven from b to a.
 struct Way {
@@ -33,6 +34,34 @@ struct Tower {  // one building box
     int rank;
     float h;
 };
+struct Divider {  // the strip between the two halves of a big road
+    V3 a, b;
+    float w;  // half its width
+    bool deck;
+};
+struct Fill {  // a triangle of raised land between two raised streets
+    V3 p[3];
+};
+struct Landmark {  // a place that everybody knows, drawn by its own code
+    int kind;  // 1 parliament, 2 Shaheed Minar, 3 Rayer Bazar memorial, 4 a paved square
+    float x, z, yaw, h;
+    std::vector<V3> ring, top;  // its outline, and the same as triangles
+    std::vector<Box3> walls;
+};
+extern std::vector<Landmark> landmarks;
+struct SpawnPlace {
+    std::string group, name;
+    float x, z;
+    int rank;  // the smallest street that will do
+};
+extern std::vector<Divider> dividers;
+extern std::vector<Fill> fills;
+extern std::vector<std::vector<V3>> metro;  // the elevated rail line, x and z
+extern std::vector<SpawnPlace> spawnPlaces;
+extern std::vector<std::pair<int, std::string>> towerNames;  // real names on buildings
+extern std::vector<float> realTrees;
+float walkway(const RoadEdge &e);  // width of the pavement or shoulder
+const float BANK_SLOPE = .65f;     // how steeply the side of an embankment falls
 extern bool cityOn;
 extern int cityHand;  // +1 drives on the left, -1 on the right
 extern std::vector<RoadNode> nodes;
@@ -60,12 +89,13 @@ V3 wayPoint(int d, float t, float left);
 const char *streetAt(float x, float z, float y);
 struct RouteField {
     V3 to;
+    float reach;
     bool ok;
     std::vector<float> d;  // driving cost from every node to the target
     int street;            // where the target is
     float at;
 };
-const RouteField &routeField(V3 target);
+const RouteField &routeField(V3 target, float reach = 1e9f);  // reach: no further than this from the target
 int nextWay(int d, const RouteField *field, int minRank, Rng &g);
 std::vector<V3> cityRoute(V3 from, V3 to);
 int citySignal(int d, float t);  // light at the end of a street: 0 green, 1 amber, 2 red

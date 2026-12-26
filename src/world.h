@@ -25,7 +25,7 @@ struct Building {
 struct Prop {
     float x, z, yaw, scale;
     int kind;
-    float fall, fallYaw;
+    float fall, fallYaw, y;
 };  // trees and lamps
 struct Ramp {
     float x, z, yaw, len, wid, h;
@@ -56,6 +56,8 @@ void clearSolids(float x0, float z0, float x1, float z1, float cell);
 void addSolid(float x0, float z0, float x1, float z1, float h, bool big = true, float cs = 1, float sn = 0);
 bool isWater(float x, float z);
 float groundH(float x, float z, float y = 0);  // y picks the level where a flyover crosses a street
+extern bool cityOn;
+inline float sole() { return cityOn ? .03f : .13f; }  // people stand this much above it: the ground is drawn that much higher
 // Pushes a circle out of anything solid. Returns true and the push direction on contact.
 bool pushOut(float &x, float &z, float r, float y, V3 *n);
 bool insideBuilding(float x, float y, float z);

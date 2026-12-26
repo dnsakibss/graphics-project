@@ -10,7 +10,7 @@ float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.3
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h1(i), h1(i + vec2(1, 0)), f.x), mix(h1(i + vec2(0, 1)), h1(i + vec2(1, 1)), f.x), f.y); }
 vec3 skyCol(vec3 d) { float t = max(d.y, 0.); vec3 c = mix(uHorizon, uSky, smoothstep(0., .55, t)); float s = max(dot(d, uSunDir), 0.); return c + uSun * (.10 * pow(s, 6.) + .25 * pow(s, 60.)) * (1. - uRain); }
 float shadowAt(vec3 p) { vec4 s = uShadow * vec4(p, 1); vec3 c = s.xyz * .5 + .5; if (any(lessThan(c, vec3(0))) || any(greaterThan(c, vec3(1)))) return 1.; return texture(uShad, c); }
-float shadowSoft(vec3 p, vec3 n) { float s = 0.; p += n * .14; if (uPass == 1) return shadowAt(p); for (int i = 0; i < 4; i++) { vec2 o = vec2(i & 1, i >> 1) - .5; s += shadowAt(p + (cross(uSunDir, vec3(0, 1, .01)) * o.x + vec3(0, 1, 0) * o.y) * .16); } return s * .25; }
+float shadowSoft(vec3 p, vec3 n) { float s = 0.; p += n * .07; if (uPass == 1) return shadowAt(p); for (int i = 0; i < 4; i++) { vec2 o = vec2(i & 1, i >> 1) - .5; s += shadowAt(p + (cross(uSunDir, vec3(0, 1, .01)) * o.x + vec3(0, 1, 0) * o.y) * .16); } return s * .25; }
 vec3 fresnel(vec3 f0, float c) { return f0 + (1. - f0) * pow(1. - c, 5.); }
 vec3 brdf(vec3 alb, vec3 f0, float r, vec3 N, vec3 V, vec3 l, float metal) {
     vec3 H = normalize(V + l); float nl = max(dot(N, l), 0.), nv = max(dot(N, V), .05), nh = max(dot(N, H), 0.), a = r * r, a2 = a * a, k = (r + 1.) * (r + 1.) / 8.;
@@ -62,10 +62,10 @@ void main() {
     else if (m == 15) { r = .22; metal = .9; }
     else if (m == 19) { float dust = (1. - smoothstep(.20, .62, tp.y)) * (.35 + .5 * vn(tp.xz * 3. + tp.y * 5.)); a = mix(a, vec3(.26, .22, .17), dust * .22); r = mix(.15, .6, dust * .4); metal = .45; }
     else if (m == 17) { layer(3, 5., tp, b, .25, t, r, ao, h); float d1 = vn(p.xz * .07), d2 = vn(p.xz * .6); a *= mix(t, vec3(.10), .45) * mix(1.5, 2.2, d1); a = mix(a, vec3(.20, .17, .135), smoothstep(.35, .9, d2 * .5 + d1 * .5) * .45); float pud = smoothstep(.52, .70, vn(p.xz * .09) * .6 + vn(p.xz * .33) * .4); mir = mix(.05, .85, max(pud, uRain)); r = mix(max(r, .82), .12, max(pud, uRain)); N = normalize(mix(b, N, .4 + .6 * max(pud, uRain))); ground = true; }
-    else if (m == 18) { layer(1, 6., tp, b, .5, t, r, ao, h); a *= t * mix(vec3(.95, .90, .84), vec3(1.35, 1.22, 1.06), vn(p.xz * .16) * .6 + vn(p.xz * 1.1) * .4); N = b; ground = true; mir = .25 * uRain; }
+    else if (m == 18) { layer(1, 6., tp, b, .5, t, r, ao, h); a *= t * mix(vec3(.84, .82, .78), vec3(1.16, 1.10, 1.01), vn(p.xz * .16) * .6 + vn(p.xz * 1.1) * .4); N = b; ground = true; mir = .25 * uRain; }
     else if (m == 16) { vec2 q = p.xz; float w1 = vn(q * .35 + uTime * .5), w2 = vn(q * 1.1 - uTime * .7); vec2 g = vec2(vn(q * .35 + vec2(.2, 0) + uTime * .5) - w1, vn(q * .35 + vec2(0, .2) + uTime * .5) - w1) + vec2(vn(q * 1.1 + vec2(.2, 0) - uTime * .7) - w2, vn(q * 1.1 + vec2(0, .2) - uTime * .7) - w2) * .6; float fd = 1. / (1. + length(p - uEye) * .006); N = normalize(vec3(-g.x * 1.6 * fd, 1, -g.y * 1.6 * fd)); r = .08; mir = .85; ground = true; }
     vec3 c = shade(a, N, p, r, metal, ao, em, ground);
-    if (mir > 0. && uPass == 0) { vec3 V = normalize(uEye - p); float f = mix(m == 16 ? .05 : .28, 1., pow(1. - max(dot(vec3(0, 1, 0), V), 0.), 3.)); vec2 uv = gl_FragCoord.xy / uScreen + (N.xz) * vec2(.05, .09) * (m == 16 ? 1.6 : .35); uv.y += (uRain > 0. ? (vn(p.xz * 9. + uTime * 6.) - .5) * .012 * uRain : 0.); vec3 rc = textureLod(uRefl, uv, (1. - mir) * 3.5).rgb; c = mix(c, rc, clamp(f * mir, 0., 1.)); }
+    if (mir > 0. && uPass == 0) { vec3 V = normalize(uEye - p); float f = mix(m == 16 ? .05 : .28, 1., pow(1. - max(dot(vec3(0, 1, 0), V), 0.), 3.)); vec2 uv = gl_FragCoord.xy / uScreen + (N.xz) * vec2(.05, .09) * (m == 16 ? 1.6 : .35); uv.y += (uRain > 0. ? (vn(p.xz * 9. + uTime * 6.) - .5) * .012 * uRain : 0.); vec3 rc = p.y > .4 ? skyCol(reflect(-V, N)) : textureLod(uRefl, uv, (1. - mir) * 3.5).rgb; c = mix(c, rc, clamp(f * mir, 0., 1.)); }
     o = vec4(fogged(c, p), al);
 })";
 

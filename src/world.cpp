@@ -1227,7 +1227,7 @@ void drawProps(const View &v, float t) {
     for (const Prop &p : trees) {
         if (!visible(v, p.x, p.z, 6) || dist2d(p.x, p.z, v.eye.x, v.eye.z) > (cityOn ? 260 : 420)) continue;
         glPushMatrix();
-        glTranslatef(p.x, .1f, p.z);
+        glTranslatef(p.x, p.y + .1f, p.z);
         glRotatef(deg(p.yaw), 0, 1, 0);
         glScalef(p.scale, p.scale, p.scale);
         drawTree(p.kind);
@@ -1236,7 +1236,7 @@ void drawProps(const View &v, float t) {
     for (const Prop &p : lamps) {
         if (!visible(v, p.x, p.z, 6) || dist2d(p.x, p.z, v.eye.x, v.eye.z) > 260) continue;
         glPushMatrix();
-        glTranslatef(p.x, .1f, p.z);
+        glTranslatef(p.x, p.y + .1f, p.z);
         if (p.fall > 0) {
             V3 a(std::cos(p.fallYaw), 0, -std::sin(p.fallYaw));
             glRotatef(p.fall * 86, a.x, 0, a.z);
@@ -1308,7 +1308,7 @@ void drawPropGlows(const View &v, float t, float night) {
             float d = dist2d(p.x, p.z, v.eye.x, v.eye.z);
             if (d > 480) continue;
             V3 f = fwdOf(p.yaw);
-            billboard(V3(p.x + f.x * 1.75f, 6.3f, p.z + f.z * 1.75f), 1.7f + d * .006f, V3(1, .80f, .50f), .55f * night,
+            billboard(V3(p.x + f.x * 1.75f, p.y + 6.3f, p.z + f.z * 1.75f), 1.7f + d * .006f, V3(1, .80f, .50f), .55f * night,
                       v.right, v.up);
         }
     if (night > .05f && !cityOn) {
@@ -1336,7 +1336,7 @@ void drawLampPools(const View &v, float night) {
     glColor4f(1, .74f, .42f, .52f * night);
     const float r = 9.5f;
     for (const Prop &p : lamps) {
-        if (p.fall > 0 || !visible(v, p.x, p.z, 10) || dist2d(p.x, p.z, v.eye.x, v.eye.z) > 380) continue;
+        if (p.fall > 0 || p.y > .1f || !visible(v, p.x, p.z, 10) || dist2d(p.x, p.z, v.eye.x, v.eye.z) > 380) continue;
         V3 f = fwdOf(p.yaw);
         float x = p.x + f.x * 2, z = p.z + f.z * 2;
         glTexCoord2f(0, 0);

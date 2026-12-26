@@ -489,7 +489,7 @@ void ragStep(Gait &g, float dt) {
             }
             for (int i = 0; i < 15; i++) {
                 float r = i == R_HEAD ? .02f : i == R_HIPS || i == R_NECK ? .13f : i == R_LAN || i == R_RAN || i == R_LHA || i == R_RHA ? .06f : .09f;
-                float y = groundH(g.pt[i].x, g.pt[i].z, g.pt[i].y) + .13f + r;  // the ground is drawn that much higher
+                float y = groundH(g.pt[i].x, g.pt[i].z, g.pt[i].y) + sole() + r;  // the ground is drawn that much higher
                 if (g.pt[i].y < y) {
                     g.pt[i].y = y;
                     g.was[i].x += (g.pt[i].x - g.was[i].x) * .22f;  // friction
