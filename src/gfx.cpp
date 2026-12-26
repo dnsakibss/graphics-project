@@ -31,12 +31,12 @@ static float fbm(float u, float v, int per, int s, int oct = 5) {
 }
 template <class F>
 static void makeTex(Tex id, int n, bool repeat, F f) {
-    std::vector<unsigned char> px(n * n * 4);
+    std::vector<unsigned short> px(n * n * 4);  // 16 bits, or soft glows show steps at night
     for (int y = 0; y < n; y++)
         for (int x = 0; x < n; x++) {
             float c[4] = {1, 1, 1, 1};
             f((x + .5f) / n, (y + .5f) / n, x, y, c);
-            for (int k = 0; k < 4; k++) px[(y * n + x) * 4 + k] = (unsigned char)(clampf(c[k], 0, 1) * 255);
+            for (int k = 0; k < 4; k++) px[(y * n + x) * 4 + k] = (unsigned short)(clampf(c[k], 0, 1) * 65535);
         }
     glBindTexture(GL_TEXTURE_2D, tex[id]);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -44,7 +44,7 @@ static void makeTex(Tex id, int n, bool repeat, F f) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-    gluBuild2DMipmaps(GL_TEXTURE_2D, GL_RGBA, n, n, GL_RGBA, GL_UNSIGNED_BYTE, &px[0]);
+    gluBuild2DMipmaps(GL_TEXTURE_2D, id == T_GLOW ? GL_RGBA16 : GL_RGBA, n, n, GL_RGBA, GL_UNSIGNED_SHORT, &px[0]);
 }
 static void set(float *c, float r, float g, float b, float k = 1) {
     c[0] = r * k;

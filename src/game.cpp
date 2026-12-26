@@ -209,7 +209,7 @@ static void carPhysics(Car &c, float dt) {
         c.spin += clampf((f.x * n.z - f.z * n.x) * e * vn * .07f, -2, 2);
         if (vn < -5) {
             sfxAt(S_CRASH, c.x, c.z, -vn * .07f);
-            c.health -= (-vn - 5) * (c.ai == AI_PLAYER ? 1.f : 1.5f);
+            c.health -= (-vn - 5) * (c.ai == AI_PLAYER ? (cityOn ? .6f : 1.f) : 1.5f);
             sparks(V3(px - n.x, c.y + .6f, pz - n.z), 8);
             if (c.ai == AI_PLAYER) G.shake = std::min(.8f, -vn * .035f);
         }
@@ -268,7 +268,7 @@ static void carPairs() {
                     b.spin -= clampf((fb.x * nz - fb.z * nx) * q * J * wb * .10f, -1.5f, 1.5f);
                     if (rv < -4) {
                         sfxAt(S_CRASH, a.x, a.z, -rv * .08f);
-                        float dm = (-rv - 4) * 1.5f;
+                        float dm = (-rv - 4) * (cityOn ? .8f : 1.5f);  // crowded streets, more bumps
                         a.health -= dm * wa * 1.6f * (a.ai == AI_PATROL || a.ai == AI_PLAYER ? .5f : 1);
                         b.health -= dm * wb * 1.6f * (b.ai == AI_PATROL || b.ai == AI_PLAYER ? .5f : 1);
                         sparks(V3((a.x + b.x) / 2, .8f, (a.z + b.z) / 2), 8);
@@ -456,7 +456,7 @@ static void followStreets(Car &c, const V3 *target, float cruise, bool lawful) {
 }
 // Pull out round rickshaws and stopped cars when the other side is clear.
 static void overtake(Car &c, float gap, float ahead, float dt) {
-    if (!cityOn) return;
+    if (!cityOn || c.ways < 1) return;
     Way w = wayOf(c.path[0]);
     float want = w.half > 4 ? 2.8f : 2.2f;
     c.passT -= dt;
@@ -584,7 +584,7 @@ static void think(int i, float dt) {
             pvz = G.cars[G.pl.car].vz;
         }
         bool sight = pd < 60 && !sightBlocked(c.x, c.z, G.pl.x, G.pl.z);
-        float top = cityOn ? 13 + G.heat * 1.7f : 17 + G.heat * 2.2f;
+        float top = cityOn ? 12 + G.heat * 1.4f : 17 + G.heat * 2.2f;
         if (sight) {
             float lead = clampf(pd / 25, 0, 1.2f), ps = std::sqrt(pvx * pvx + pvz * pvz),
                   want = pd < 9    ? std::max(G.pl.car < 0 || ps < 3 ? 0.f : 7.f, ps + 1)
@@ -1035,7 +1035,7 @@ static void writeCityMissions() {
     m.steps = {{S_GOTO, at[1].x, at[1].z, on("Collect the parcel on ", 1, ""), "Mitu",
                 "Rafi, take the Fielder. The parcel is waiting, and mind the rickshaws.", 0, 0},
                {S_GOTO, at[3].x, at[3].z, on("Deliver the sweets to ", 3, ""), "Mitu",
-                "Two kilos of roshmalai for a wedding. If you spill it, you explain it to the bride.", secs(1, 3, 6, 40), 0},
+                "Two kilos of roshmalai for a wedding. If you spill it, you explain it to the bride.", secs(1, 3, 4.5f, 45), 0},
                {S_GOTO, DEPOT.x, DEPOT.z, "Return to the depot", "Mitu", "They loved it. Come back for tea.", 0, 0}};
     MISSIONS.push_back(m);
     m.name = "Borrowed Wheels";
@@ -1071,7 +1071,7 @@ static void writeCityMissions() {
                   i == 0   ? "Empty roads only happen once a week. Eight gates. Loser buys the paratha."
                   : i == 7 ? "Last one. I can smell the tea already."
                            : "",
-                  secs(i ? GATES[i - 1] : 0, GATES[i], 5.5f, i ? 22 : 35), 0};
+                  secs(i ? GATES[i - 1] : 0, GATES[i], 4.f, i ? 30 : 60), 0};
         m.steps.push_back(s);
     }
     MISSIONS.push_back(m);
@@ -1089,7 +1089,7 @@ static void writeCityMissions() {
     m.steps = {{S_GOTO, at[5].x, at[5].z, on("Pick up the ledger on ", 5, ""), "Mitu",
                 "This one is personal. The ledger shows who has been squeezing every shop on our street.", 0, 0},
                {S_GOTO, at[7].x, at[7].z, on("Get the ledger to ", 7, ""), "Babu",
-                "Half the city is looking for you. I am at the meeting point with the engine running.", secs(5, 7, 6.5f, 60), 4},
+                "Half the city is looking for you. I am at the meeting point with the engine running.", secs(5, 7, 5, 60), 4},
                {S_LOSE, GARAGE.x, GARAGE.z, "Lose the patrol", "Babu", "Got it. Every newspaper will have this by dawn. Now vanish.", 0, 0},
                {S_GOTO, DEPOT.x, DEPOT.z, "Go home to the depot", "Mitu", "Front page, every one of them. Tea is on me.", 0, 0}};
     MISSIONS.push_back(m);
@@ -1210,7 +1210,7 @@ static void enterStep() {
     if (*s.line) say(s.who, s.line, 7);
     if (s.time >= 0) G.missionTimer = s.time > 0 ? s.time : -1;
     if (s.heat > 0) {
-        G.heat = std::max(G.heat, s.heat);
+        G.heat = std::max(G.heat, s.heat * (cityOn ? .7f : 1));
         G.evade = 0;
     }
     if (s.type == S_TAKE) {
@@ -1684,7 +1684,7 @@ static void updateHeat(float dt) {
         G.evade = 0;
     else {
         G.evade += dt;
-        if (G.evade > 7 + G.heat * 1.5f) {
+        if (G.evade > (cityOn ? 4 + G.heat : 7 + G.heat * 1.5f)) {
             G.heat = 0;
             G.evade = 0;
             notify("You lost them");
@@ -1877,6 +1877,7 @@ std::vector<V3> routeTo(V3 a, V3 b) {  // street route for the minimap
 }
 
 // ---------- test bot: plays with the same controls as a person ----------
+int botResets = 0;
 Input botInput() {
     Input in;
     static Car nav;
@@ -1886,6 +1887,34 @@ Input botInput() {
     zapT -= dt;
     use -= dt;
     Player &p = G.pl;
+    // the test driver is no good at getting out of alleys, so put it back on the street and count it
+    static float still = 0, sx = 0, sz = 0;
+    still += dt;
+    if (dist2d(p.x, p.z, sx, sz) > 25) {
+        still = 0;
+        sx = p.x;
+        sz = p.z;
+    }
+    if (cityOn && still > 40) {
+        still = 0;
+        botResets++;
+        float at = 0;
+        int e = nearRoad(p.x, p.z, 0, &at);
+        if (e >= 0) {
+            V3 q = wayPoint(e * 2, at, laneOffset(e * 2, 0));
+            if (p.car >= 0) {
+                Car &c = G.cars[p.car];
+                c.x = q.x;
+                c.z = q.z;
+                c.y = cityHeight(q.x, q.z, 0);
+                c.yaw = std::atan2(wayOf(e * 2).dx, wayOf(e * 2).dz);
+                c.vx = c.vz = 0;
+                lastCar = -1;
+            }
+            p.x = q.x;
+            p.z = q.z;
+        }
+    }
     V3 t = G.goal.pos;
     if (G.goal.targetCar >= 0 && G.goal.targetCar != p.car)
         t = V3(G.cars[G.goal.targetCar].x, 0, G.cars[G.goal.targetCar].z);
@@ -2000,7 +2029,9 @@ Input botInput() {
         if (!cityOn) if (al > 100 || std::fabs(rel.x * DZ[nav.d] + rel.z * DX[nav.d]) > 20) snapToRoad(nav);
         followRoad(nav, &t, !cityOn ? 21 : nav.ways > 0 && wayOf(nav.path[0]).e->rank < 2 ? 8 : 13, false);
         float ov, g = gapAhead(c, p.car, ov);
-        overtake(c, g, ov, dt);
+        overtake(nav, g, ov, dt);  // nav knows the street, the car keeps the result
+        c.pass = nav.pass;
+        c.passT = nav.passT;
         static float wait = 0, push = 0;
         push -= dt;
         if (cityOn && G.heat < 1 && push < 0) {  // brake for people and queues, and squeeze past after a while

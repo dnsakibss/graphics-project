@@ -326,24 +326,24 @@ static void drawGroundLight(const Light &L) {
     glFogfv(GL_FOG_COLOR, black);
     useTex(tex[T_GLOW]);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-    if (L.night > .03f) drawLampPools(view, L.night);
+    float k = quality == Q_CLASSIC ? 1 : .45f;  // the shaders add bloom on top
+    if (L.night > .03f) drawLampPools(view, L.night * (.4f + .6f * k));
     glBegin(GL_QUADS);
     for (const Car &c : G.cars) {
         if (!c.active || !visible(view, c.x, c.z, 20) || dist2d(c.x, c.z, view.eye.x, view.eye.z) > 260) continue;
         V3 f = fwdOf(c.yaw), o(c.x, 0, c.z);
         if (c.occupied && c.health > 0 && c.stall <= 0 && c.y < 1) {
             if (L.night > .1f) {
-                glColor4f(1, .95f, .80f, .75f * L.night);
+                glColor4f(1, .95f, .80f, .75f * L.night * k);
                 groundGlow(o + f * 1.2f, f, 20, 5.5f);
-                glColor4f(1, .15f, .1f, .35f * L.night);
+                glColor4f(1, .15f, .1f, .35f * L.night * k);
                 groundGlow(o - f * 1.2f, f * -1, 5, 2.2f);
             }
             if (c.ai == AI_PATROL && G.heat > 0) {
-                bool k = std::fmod(G.time, .44f) < .22f;
-                if (k)
-                    glColor4f(1, .45f, .08f, .5f);
+                if (std::fmod(G.time, .44f) < .22f)
+                    glColor4f(1, .45f, .08f, .5f * k);
                 else
-                    glColor4f(.1f, .8f, .9f, .5f);
+                    glColor4f(.1f, .8f, .9f, .5f * k);
                 groundGlow(o - f * 7, f, 14, 7);
             }
         }
@@ -384,18 +384,19 @@ static void drawTransparent(const Light &L) {
         const CarSpec &s = SPEC[c.type];
         V3 f = fwdOf(c.yaw), r = rightOf(c.yaw), o(c.x, c.y, c.z);
         bool front = dot(f, view.eye - o) > 0;
+        float halo = quality == Q_CLASSIC ? 1 : .6f;  // bloom widens it again
         for (int k = -1; k <= 1; k += 2) {
             if (front && L.night > .1f)
-                billboard(o + f * (s.halfL + .06f) + r * (k * s.halfW * .62f) + V3(0, .62f, 0), .75f, V3(1, .95f, .8f),
+                billboard(o + f * (s.halfL + .06f) + r * (k * s.halfW * .62f) + V3(0, .62f, 0), .75f * halo, V3(1, .95f, .8f),
                           .8f * L.night, view.right, view.up);
             if (!front && (c.brakeLight || L.night > .1f))
                 billboard(o - f * (s.halfL + .06f) + r * (k * s.halfW * .68f) + V3(0, .78f, 0),
-                          c.brakeLight ? .55f : .38f, V3(1, .15f, .08f), c.brakeLight ? .9f : .6f * L.night, view.right,
+                          (c.brakeLight ? .55f : .38f) * halo, V3(1, .15f, .08f), c.brakeLight ? .9f : .6f * L.night, view.right,
                           view.up);
         }
         if (c.ai == AI_PATROL && G.heat > 0) {
             bool k = std::fmod(G.time, .44f) < .22f;
-            billboard(o + r * (k ? .3f : -.3f) + V3(0, s.height + .14f, 0), 1.3f,
+            billboard(o + r * (k ? .3f : -.3f) + V3(0, s.height + .14f, 0), 1.3f * halo,
                       k ? V3(1, .45f, .08f) : V3(.1f, .8f, .95f), .9f, view.right, view.up);
         }
     }
@@ -836,8 +837,9 @@ static void runBot() {
             act++;
             stopped += c.speed() < .3f;
         }
-    std::printf("RESULT jobs %d/%d, failures %d, time %.0fs, cash $%d, traffic %d (%d stopped)\n", G.mission,
-                missionCount(), fails, G.time, G.pl.cash, act, stopped);
+    std::printf("RESULT jobs %d/%d, failures %d, time %.0fs, cash $%d, traffic %d (%d stopped), "
+                "put back on the street %d times\n", G.mission,
+                missionCount(), fails, G.time, G.pl.cash, act, stopped, botResets);
     eraseSave();
 }
 // --check drives an imaginary car along every lane and reports walls and steps in the way.

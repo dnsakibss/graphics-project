@@ -1,6 +1,26 @@
 # Port Calder
 
-An original open-world driving game written in C++ with GLUT and OpenGL. You are Juno Vale, a courier in a small harbor city. There are no asset files: every model and texture is made by the code.
+An original open-world driving game written in C++ with GLUT and OpenGL. Drive a courier's Toyota Corolla Fielder through real Dhaka streets, or play the first story in the invented harbor city of Port Calder. Every model, texture and sound is made by the code. The only data files are the street maps.
+
+## Maps
+
+Pick a map on the title screen with the left and right arrow keys.
+
+| Map | What is in it |
+| --- | --- |
+| Dhanmondi and Mohammadpur | Real streets, building outlines and the lake, from Satmasjid Road to Bosila |
+| Kuril and Bashundhara | Real streets, building outlines, the Kuril flyover and the expressways |
+| Port Calder | The original invented city |
+
+Street names, street shapes and building outlines are real. Shop signs, characters and stories are invented, and the facades are generated, so buildings do not look like the real ones.
+
+Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` turns that data into the files in `maps/`. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
+
+The program looks for the `maps` folder beside itself and up to three folders up. Without it, only Port Calder can be played.
+
+## Cars
+
+Toyota Corolla Fielder, Axio, Aqua, Allion, HiAce, Hilux and Supra, Honda Vezel and Civic, Mitsubishi Pajero, BMW 5 Series, plus CNGs, rickshaws and buses. They are modeled in `src/cars.cpp` after the real shapes, and nothing was downloaded. The names belong to their makers, who have no part in this project.
 
 ## Play it on Windows
 
@@ -40,10 +60,10 @@ freeglut is already in the project, so there is nothing else to install. If you 
 
 ## How it plays
 
-- Walk into the amber beacon outside Lantern Couriers to start a job. There are five story jobs, then endless timed deliveries.
-- Taking occupied cars, hitting people and using the stunner in public raise your heat. The Harbor Patrol then chases you.
+- Walk into the amber beacon outside the courier office to start a job. There are five story jobs, then endless timed deliveries.
+- Taking occupied cars, hitting people and using the stunner in public raise your heat. The police then chases you.
 - To lose the patrol, stay out of sight for a while, or stop under the respray garage canopy ($100, which also repairs the car).
-- Progress and cash are saved in `portcalder.sav` after each job.
+- Progress and cash are saved after each job, separately for each map.
 
 ## Graphics
 
@@ -59,14 +79,16 @@ The full mode needs OpenGL 3.3, which almost every PC from the last ten years ha
 | --- | --- |
 | `src/main.cpp` | Window, input, camera, sky, lighting and drawing order |
 | `src/world.cpp` | City layout, buildings, roads, props and collision |
-| `src/gfx.cpp` | Textures, cars, people and trees |
+| `src/city.cpp`, `src/cityview.cpp` | Loading and drawing the real maps, routes and traffic lights |
+| `src/cars.cpp` | Car shapes, wheels and number plates |
+| `src/gfx.cpp` | Textures, people and trees |
 | `src/render.cpp`, `src/shaders.h` | Shader renderer, PBR textures, reflections, bloom, volumetric light, color grading |
 | `src/sound.cpp` | All sounds and the radio, synthesized live |
 | `src/game.cpp` | Driving physics, traffic, pedestrians, patrol and jobs |
 | `src/hud.cpp` | Map, meters, text and menus |
 
-Good first changes: car speed and grip in the `SPEC` table (`gfx.cpp`), jobs in `writeMissions()` (`game.cpp`), and which district goes where in `zoneOf()` (`world.cpp`).
+Good first changes: car speed and grip in the `SPEC` table (`cars.cpp`), jobs in `writeMissions()` (`game.cpp`), and which district goes where in `zoneOf()` (`world.cpp`).
 
-`portcalder --bot` plays the story jobs by itself without drawing and prints the result. It resets the save file.
+`portcalder --bot --city dhanmondi` plays the story jobs by itself without drawing and prints the result. It resets the save file for that map.
 
 freeglut is included under its own license, in `freeglut/COPYING.txt`.
