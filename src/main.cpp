@@ -867,6 +867,7 @@ static void runBot() {
 }
 // --check drives an imaginary car along every lane and reports walls and steps in the way.
 static void runCheck() {
+    cityCheckPosts();
     int blocked = 0, border = 0, steps = 0, all = 0;
     for (size_t i = 0; i < roads.size(); i++)
         for (int r = 0; r < (roads[i].oneway ? 1 : 2); r++) {
