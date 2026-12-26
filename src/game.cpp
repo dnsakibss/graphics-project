@@ -1,3 +1,4 @@
+#include "carlamps.h"
 #include "game.h"
 #include "city.h"
 #include "sound.h"
@@ -102,6 +103,7 @@ static bool roadClear(float x, float z, float r) {
 }
 
 static void carPhysics(Car &c, float dt) {
+    updateBlink(c, dt);
     const CarSpec &s = SPEC[c.type];
     bool dead = c.health <= 0 || c.stall > 0;
     if (c.stall > 0) {
@@ -132,6 +134,7 @@ static void carPhysics(Car &c, float dt) {
             vf = vf > b ? vf - b : vf < -b ? vf + b : 0;
             c.brakeLight = true;
         }
+        if (th <= 0 && std::fabs(vf) < .3f) c.brakeLight = true;  // waiting with a foot on the brake
         vf -= vf * (.05f + (th == 0 ? .28f : 0) + (dead ? .8f : 0)) * dt;
         c.steerNow += clampf(c.steer - c.steerNow, -4.5f * dt, 4.5f * dt);
         float lock = .60f / (1 + std::pow(std::fabs(vf) / 13, 1.5f));

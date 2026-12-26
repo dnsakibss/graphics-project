@@ -1,4 +1,5 @@
 // Reads the detailed car models in cars/*.car. tools/cars/build.py writes them; see cars/CREDITS.md for who made them.
+#include "carlamps.h"
 #include "gfx.h"
 #include "render.h"
 
@@ -19,7 +20,8 @@ struct PackedVertex {
 };
 static bool readInt(FILE *f, int &v) { return std::fread(&v, 4, 1, f) == 1; }
 // One list of triangles. Painted parts come first, so that they take the colour set before the list is called.
-static GLuint readMesh(FILE *f, bool &ok) {
+// skin, if given, receives every triangle for the lamps to be cut from.
+static GLuint readMesh(FILE *f, bool &ok, std::vector<V3> *skin = 0) {
     struct Part {
         int mat, tint;
         std::vector<PackedVertex> v;
@@ -57,6 +59,7 @@ static GLuint readMesh(FILE *f, bool &ok) {
                 if (!pass) glColor3ubv(v.c);
                 glNormal3f(v.n[0] / 127.f, v.n[1] / 127.f, v.n[2] / 127.f);
                 glVertex3f(v.p[0] / 8000.f, v.p[1] / 8000.f, v.p[2] / 8000.f);
+                if (skin) skin->push_back(V3(v.p[0] / 8000.f, v.p[1] / 8000.f, v.p[2] / 8000.f));
             }
             glEnd();
         }
@@ -71,6 +74,7 @@ bool loadCarModel(int t) {
     char tag[4];
     float h[13];
     CarModel m;
+    std::vector<V3> skin;
     m.ok = std::fread(tag, 1, 4, f) == 4 && std::string(tag, 4) == "CAR1" && std::fread(h, 4, 13, f) == 13;
     if (m.ok) {  // h: half length, half width, height, axles, wheel x and radius, plates
         m.axle[0] = h[3];
@@ -81,12 +85,15 @@ bool loadCarModel(int t) {
         m.plate[0] = V3(0, h[8], h[9]);
         m.plate[1] = V3(0, h[11], h[12]);
         for (int k = 0; k < 2 && m.ok; k++) {
-            m.body[k] = readMesh(f, m.ok);
+            m.body[k] = readMesh(f, m.ok, k ? 0 : &skin);
             if (m.ok) m.wheel[k] = readMesh(f, m.ok);
         }
     }
     std::fclose(f);
-    if (m.ok) models[t] = m;
+    if (m.ok) {
+        models[t] = m;
+        buildLamps(t, skin);
+    }
     return m.ok;
 }
 bool hasCarModel(int t) { return models[t].ok; }
@@ -99,6 +106,7 @@ void drawCarModel(int t, V3 paint, float steer, float roll, float dist) {
     int k = dist > 24;
     col(paint);
     glCallList(m.body[k]);
+    if (dist < 90) drawLampLens(t);
     material(MAT_CLOTH);  // floor pan
     glColor3f(.03f, .03f, .03f);
     float x = m.wheelX * .92f, y = m.wheelR * .62f, z0 = m.axle[1] - m.wheelR * .9f, z1 = m.axle[0] + m.wheelR * .9f;

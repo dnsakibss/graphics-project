@@ -1,4 +1,5 @@
 // Port Calder: an original open-world driving game in C++ and GLUT.
+#include "carlamps.h"
 #include "city.h"
 #include "hud.h"
 #include "render.h"
@@ -222,6 +223,7 @@ static void drawActors(bool shadow, const View &view) {
         lit(true);
         drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel, shadow ? 99 : d);
         if (!shadow && d < 34) drawPlates(c.type, c.plate, d);
+        if (!shadow && d < 130) drawLampLight(c, lightNow().night);
         if (c.type == C_RICKSHAW || c.type == C_CNG) {  // open vehicles show who is inside
             bool cng = c.type == C_CNG;
             float turn = c.wheel * .8f;
@@ -320,6 +322,16 @@ static void groundGlow(V3 c, V3 f, float len_, float wid) {
     glTexCoord2f(0, 1);
     glVertex3f(e.x, .15f, e.z);
 }
+static float beamShare(const Car &c) {  // in a queue the beams overlap, so each one adds less
+    V3 f = fwdOf(c.yaw);
+    float x = c.x + f.x * 14, z = c.z + f.z * 14, sum = 1;
+    for (const Car &o : G.cars) {
+        if (&o == &c || !o.active || std::fabs(o.x - c.x) > 60 || std::fabs(o.z - c.z) > 60 || !lampsOn(o)) continue;
+        V3 g = fwdOf(o.yaw);
+        sum += .75f * clampf(1.6f - dist2d(x, z, o.x + g.x * 14, o.z + g.z * 14) / 16, 0, 1);
+    }
+    return 1 / sum;
+}
 static void drawGroundLight(const Light &L) {
     float black[4] = {0, 0, 0, 1}, fog[4];
     glGetFloatv(GL_FOG_COLOR, fog);
@@ -334,21 +346,25 @@ static void drawGroundLight(const Light &L) {
         V3 f = fwdOf(c.yaw), o(c.x, 0, c.z);
         if (c.occupied && c.health > 0 && c.stall <= 0 && c.y < 1) {
             if (L.night > .1f) {
-                glColor4f(1, .95f, .80f, .75f * L.night * k);
-                groundGlow(o + f * 1.2f, f, 20, 5.5f);
-                glColor4f(1, .15f, .1f, .35f * L.night * k);
-                groundGlow(o - f * 1.2f, f * -1, 5, 2.2f);
+                float back = c.brakeLight ? .55f : .22f;
+                glColor4f(1, .12f, .08f, back * L.night * k);
+                groundGlow(o - f * (SPEC[c.type].halfL - .3f), f * -1, c.brakeLight ? 5.f : 3.5f, 2.f);
             }
             if (c.ai == AI_PATROL && G.heat > 0) {
                 if (std::fmod(G.time, .44f) < .22f)
-                    glColor4f(1, .45f, .08f, .5f * k);
+                    glColor4f(1, .08f, .05f, .5f * k);
                 else
-                    glColor4f(.1f, .8f, .9f, .5f * k);
+                    glColor4f(.08f, .25f, 1, .6f * k);
                 groundGlow(o - f * 7, f, 14, 7);
             }
         }
     }
     glEnd();
+    if (L.night > .1f)
+        for (const Car &c : G.cars)
+            if (c.active && lampsOn(c) && c.y < .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 260)
+                drawBeam(c, L.night * beamShare(c) * (quality == Q_CLASSIC ? .50f : .14f), .15f);
+    useTex(tex[T_GLOW]);
     if (G.goal.on && G.mode == M_PLAY && G.goal.targetCar < 0) {
         float r = 4.2f + .3f * std::sin(G.time * 4);
         glColor4f(1, .68f, .2f, .9f);
@@ -380,27 +396,22 @@ static void drawTransparent(const Light &L) {
     for (const Particle &p : G.parts)
         if (p.add) billboard(p.p, p.size * 1.6f, p.color, p.life / p.max, view.right, view.up);
     for (const Car &c : G.cars) {
-        if (!c.active || !c.occupied || c.health <= 0 || c.stall > 0 || !visible(view, c.x, c.z, 4)) continue;
+        if (!c.active || c.health <= 0 || (!c.occupied && c.stall <= 0) || !visible(view, c.x, c.z, 4)) continue;
         const CarSpec &s = SPEC[c.type];
-        V3 f = fwdOf(c.yaw), r = rightOf(c.yaw), o(c.x, c.y, c.z);
-        bool front = dot(f, view.eye - o) > 0;
+        V3 r = rightOf(c.yaw), o(c.x, c.y, c.z);
         float halo = quality == Q_CLASSIC ? 1 : .6f;  // bloom widens it again
-        for (int k = -1; k <= 1; k += 2) {
-            if (front && L.night > .1f)
-                billboard(o + f * (s.halfL + .06f) + r * (k * s.halfW * .62f) + V3(0, .62f, 0), .75f * halo, V3(1, .95f, .8f),
-                          .8f * L.night, view.right, view.up);
-            if (!front && (c.brakeLight || L.night > .1f))
-                billboard(o - f * (s.halfL + .06f) + r * (k * s.halfW * .68f) + V3(0, .78f, 0),
-                          (c.brakeLight ? .55f : .38f) * halo, V3(1, .15f, .08f), c.brakeLight ? .9f : .6f * L.night, view.right,
-                          view.up);
-        }
+        drawLampHalos(c, L.night, view, halo, quality == Q_CLASSIC ? 1 : .32f);
         if (c.ai == AI_PATROL && G.heat > 0) {
             bool k = std::fmod(G.time, .44f) < .22f;
-            billboard(o + r * (k ? .3f : -.3f) + V3(0, s.height + .14f, 0), 1.3f * halo,
-                      k ? V3(1, .45f, .08f) : V3(.1f, .8f, .95f), .9f, view.right, view.up);
+            billboard(o + r * (k ? .3f : -.3f) + fwdOf(c.yaw) * .25f + V3(0, s.height + .14f, 0), 1.3f * halo,
+                      k ? V3(1, .10f, .06f) : V3(.12f, .3f, 1), .9f, view.right, view.up);
         }
     }
     glEnd();
+    if (L.night > .1f)  // on flyovers the light has to follow the deck
+        for (const Car &c : G.cars)
+            if (c.active && lampsOn(c) && c.y >= .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 160)
+                drawBeam(c, L.night * beamShare(c) * (quality == Q_CLASSIC ? .50f : .06f), .10f);
     useTex(0);
     if (G.goal.on && G.mode == M_PLAY) {
         V3 p = G.goal.pos;
@@ -527,15 +538,31 @@ static void queueLights(const Light &L) {
             if (!c.active || !c.occupied || c.health <= 0 || c.stall > 0) continue;
             if (dist2d(c.x, c.z, view.eye.x, view.eye.z) > 70) continue;
             V3 f = fwdOf(c.yaw);
-            pointLight(V3(c.x + f.x * 4.5f, .9f, c.z + f.z * 4.5f), 14, V3(1, .93f, .78f), 1.3f * L.night);
+            pointLight(V3(c.x + f.x * 5, c.y + 1.f, c.z + f.z * 5), 10, V3(1, .93f, .80f), .42f * L.night);
+            pointLight(V3(c.x + f.x * 11, c.y + 1.3f, c.z + f.z * 11), 15, V3(1, .93f, .80f), .50f * L.night);
+            if (c.brakeLight) pointLight(V3(c.x - f.x * 3.2f, c.y + .8f, c.z - f.z * 3.2f), 6, V3(1, .10f, .06f), .22f * L.night);
         }
     }
     if (G.heat > 0)
         for (const Car &c : G.cars)
             if (c.active && c.ai == AI_PATROL && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 80) {
                 bool k = std::fmod(G.time, .44f) < .22f;
-                pointLight(V3(c.x, c.y + 2, c.z), 20, k ? V3(1, .45f, .08f) : V3(.1f, .8f, .95f), .8f);
+                pointLight(V3(c.x, c.y + 2, c.z), 20, k ? V3(1, .10f, .06f) : V3(.12f, .3f, 1), 1.f);
             }
+}
+static void shineAhead(const Light &L) {  // the player's headlights on people, cars and trees in the classic look
+    if (G.pl.car < 0 || L.night < .1f || !lampsOn(G.cars[G.pl.car])) return;
+    const Car &c = G.cars[G.pl.car];
+    V3 f = fwdOf(c.yaw), p = V3(c.x, c.y + .8f, c.z) + f * (SPEC[c.type].halfL + .3f);
+    float pos[4] = {p.x, p.y, p.z, 1}, dir[3] = {f.x, -.02f, f.z}, k = 1.5f * L.night, dif[4] = {k, k * .95f, k * .82f, 1};
+    glLightfv(GL_LIGHT1, GL_POSITION, pos);
+    glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, dir);
+    glLightfv(GL_LIGHT1, GL_DIFFUSE, dif);
+    glLightf(GL_LIGHT1, GL_SPOT_CUTOFF, 38);
+    glLightf(GL_LIGHT1, GL_SPOT_EXPONENT, 9);
+    glLightf(GL_LIGHT1, GL_LINEAR_ATTENUATION, .05f);
+    glLightf(GL_LIGHT1, GL_QUADRATIC_ATTENUATION, .002f);
+    glEnable(GL_LIGHT1);
 }
 static void renderWorld() {
     Light L = lightNow();
@@ -594,8 +621,10 @@ static void renderWorld() {
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_LIGHTING);
     drawBuildings(view, L.night);
+    shineAhead(L);
     drawProps(view, G.time);
     drawActors(false, view);
+    glDisable(GL_LIGHT1);
     drawTransparent(L);
 }
 static void updateSound() {
@@ -984,8 +1013,13 @@ int main(int argc, char **argv) {
             updateCamera(1 / 60.f);
         }
         bigMap = map;
-        if (s == "cars") {
+        if (s == "cars" || s == "lamps") {
             showCars();
+            for (Car &c : G.cars)
+                if (s == "lamps") {  // everything switched on
+                    c.occupied = c.brakeLight = true;
+                    c.blink = 1;
+                }
             G.camPitch = .30f;
             G.mode = M_TITLE;
             G.time = 20;
@@ -1008,7 +1042,7 @@ int main(int argc, char **argv) {
                 std::fclose(f);
             }
         }
-        if (s == "cars") {  // --car N picks one, --turn A walks round it
+        if (s == "cars" || s == "lamps") {  // --car N picks one, --turn A walks round it
             const Car &c = G.cars[(int)clampf(pick, 0, C_TYPES - 1.f)];
             float a = c.yaw + turn, d = SPEC[c.type].halfL * 2.1f + 1.4f;
             view.eye = V3(c.x + std::sin(a) * d, 1.35f + SPEC[c.type].height * .3f, c.z + std::cos(a) * d);
@@ -1019,7 +1053,7 @@ int main(int argc, char **argv) {
         for (int k = 0; k < 5; k++) renderWorld();
         int t0 = glutGet(GLUT_ELAPSED_TIME);
         renderWorld();
-        if (s != "cars") drawHud(winW, winH, bigMap);
+        if (s != "cars" && s != "lamps") drawHud(winW, winH, bigMap);
         glFinish();
         std::printf("frame %d ms, gl error %d\n", glutGet(GLUT_ELAPSED_TIME) - t0, glGetError());
         savePpm(shot);

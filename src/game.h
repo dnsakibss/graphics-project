@@ -22,6 +22,8 @@ struct Car {
     float pass = 0, passT = 0;           // how far it has pulled out to overtake
        // streets ahead in a real city, the first is the current one
     std::string plate;
+    int blink = 0;                       // indicators: 1 left, -1 right
+    float blinkHold = 0, steerFor = 0;
     float stuck = 0, reverse = 0, blocked = 0, honk = 0, wait = 0, cruise = 12;
     int jams = 0;
     bool occupied = false;

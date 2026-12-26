@@ -125,6 +125,7 @@ freeglut is already in the project, so there is nothing else to install. If you 
 | `src/city.cpp`, `src/cityview.cpp` | Loading and drawing the real maps, routes and traffic lights |
 | `src/cars.cpp` | Car data, CNGs, rickshaws, buses, number plates and the simple stand-in cars |
 | `src/carmodel.cpp` | Reads and draws the detailed car models |
+| `src/carlamps.cpp` | Headlights, tail lights, brake lights, indicators and the light on the road |
 | `src/gfx.cpp` | Textures, people and trees |
 | `src/render.cpp`, `src/shaders.h` | Shader renderer, PBR textures, reflections, bloom, volumetric light, color grading |
 | `src/sound.cpp` | All sounds and the radio, synthesized live |
