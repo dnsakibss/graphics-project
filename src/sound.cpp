@@ -107,6 +107,29 @@ static float voiceSample(Voice &v, bool &done) {
             }
             return o * .22f;
         }
+        case S_SHOT:
+            done = t > .5f;
+            return clampf(noise() * (1.6f * decay(t, 55) + .30f * decay(t, 11)) + sn((190 - 260 * t) * t) * decay(t, 24), -1, 1);
+        case S_SMG:
+            done = t > .3f;
+            return clampf(noise() * (1.2f * decay(t, 70) + .20f * decay(t, 16)) + sn((240 - 380 * t) * t) * .7f * decay(t, 36), -1, 1) * .8f;
+        case S_BOOM: {
+            done = t > 1.1f;
+            float pump = t > .42f && t < .50f ? decay(t - .42f, 60) : t > .60f ? decay(t - .60f, 55) : 0;
+            return clampf(noise() * (1.7f * decay(t, 26) + .40f * decay(t, 6)) + sn((110 - 90 * t) * t) * 1.2f * decay(t, 13), -1, 1) +
+                   noise() * .35f * pump;
+        }
+        case S_RIFLE:
+            done = t > .9f;
+            return clampf(noise() * (1.8f * decay(t, 48) + .28f * decay(t, 6)) + sn((150 - 160 * t) * t) * decay(t, 20), -1, 1);
+        case S_CLICK:
+            done = t > .06f;
+            return noise() * .35f * decay(t, 130) + sn(2100 * t) * .15f * decay(t, 90);
+        case S_RELOAD: {
+            done = t > .75f;
+            float a = t < .25f ? t : t < .55f ? t - .25f : t - .55f;
+            return noise() * .38f * decay(a, 70) + sn((t < .25f ? 900 : t < .55f ? 1300 : 700) * a) * .16f * decay(a, 60);
+        }
     }
     done = true;
     return 0;

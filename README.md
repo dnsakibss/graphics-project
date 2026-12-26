@@ -44,7 +44,10 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | Shift | Sprint |
 | Space | Jump, or handbrake in a car |
 | E | Enter or leave a car |
-| Left click or F | Fire the stunner |
+| Left click or F | Fire, hold it for the automatic guns |
+| Right click or C | Aim |
+| 1 to 6, or mouse wheel | Choose a weapon |
+| X | Reload |
 | H | Horn |
 | M | City map |
 | R | Next radio station, in a car |
@@ -57,7 +60,8 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 ## How it plays
 
 - Walk into the amber beacon outside the courier office to start a job. There are five story jobs, then endless timed deliveries.
-- Taking occupied cars, hitting people and using the stunner in public raise your heat. The police then chases you.
+- Taking occupied cars, hitting people and using weapons in public raise your heat. The police then chases you, and shoots back if you fire guns.
+- Gun shops are the orange squares on the map. Walk up to the table and press E. They sell a pistol, a submachine gun, a shotgun, an assault rifle and a scoped rifle, and ammo for each. All of them are invented models. You start with enough money for the pistol.
 - To lose the patrol, stay out of sight for a while, or stop under the respray garage canopy ($100, which also repairs the car).
 - Progress and cash are saved after each job, separately for each map.
 
@@ -134,6 +138,7 @@ You wear a black leather jacket, everyone else has everyday clothes. Bodies walk
 | `src/sound.cpp` | All sounds and the radio, synthesized live |
 | `src/game.cpp` | Driving physics, traffic, pedestrians, patrol and jobs |
 | `src/people.cpp` | The bodies: walking, running, aiming, falling and getting up |
+| `src/guns.cpp` | The guns' data and models, and the gun shops |
 | `src/hud.cpp` | Map, meters, text and menus |
 
 Good first changes: car speed and grip in the `SPEC` table (`cars.cpp`), jobs in `writeMissions()` (`game.cpp`), and which district goes where in `zoneOf()` (`world.cpp`).

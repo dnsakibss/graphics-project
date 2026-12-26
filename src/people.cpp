@@ -372,12 +372,18 @@ static void pose(const Look &l, const Gait &g, World &w) {
         tilt(b, w, B_HEAD, Y, g.look * .5f);
     }
     if (g.aim > 0) {
+        if (g.hold) {  // sideways behind a long gun, the head stays on the target
+            tilt(b, w, B_SPINE1, Y, -.62f * g.aim);
+            tilt(b, w, B_NECK, Y, .34f * g.aim);
+            tilt(b, w, B_HEAD, Y, .28f * g.aim);
+            tilt(b, w, B_HEAD, Z, -.16f * g.aim);
+        }
         V3 c = (w.p[B_LARM] + w.p[B_RARM]) * .5f;
         float s = std::sin(g.pitch), e = std::cos(g.pitch);
         auto at = [&](float x, float y, float z) { return c + V3(x, y * e + z * s, z * e - y * s); };
         for (int k = 0; k < 2; k++) {
             bool right = k == 0;
-            V3 to = g.hold ? (right ? at(-.10f, -.10f, .27f) : at(.02f, -.05f, .56f)) : (right ? at(-.035f, -.01f, .50f) : at(.035f, -.045f, .47f));
+            V3 to = g.hold ? (right ? at(-.095f, -.050f, .235f) : at(-.082f, -.082f, .475f)) : (right ? at(-.035f, -.01f, .50f) : at(.035f, -.045f, .47f));
             int arm = right ? B_RARM : B_LARM;
             reach(b, w, arm, to, V3(right ? -.75f : .75f, -1, -.25f), g.aim);
             // palms face each other round the grip
@@ -555,11 +561,12 @@ static int frameNo = 0;
 void peopleFrame() {
     frameNo++;
     if (frameNo % 200 == 0)
-        for (std::map<const void *, Drawn>::iterator i = drawn.begin(); i != drawn.end();)
+        for (std::map<const void *, Drawn>::iterator i = drawn.begin(); i != drawn.end();) {
             if (frameNo - i->second.frame > 100)
                 drawn.erase(i++);
             else
                 ++i;
+        }
 }
 static void skinMesh(const Body &b, Drawn &d) {
     struct M {
