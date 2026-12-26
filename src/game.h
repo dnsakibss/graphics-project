@@ -1,5 +1,6 @@
 // Game rules: vehicles, traffic, pedestrians, the patrol, the player and missions.
 #pragma once
+#include "people.h"
 #include "world.h"
 
 struct Input {
@@ -35,6 +36,7 @@ struct Ped {
     Look look;
     float x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, yaw = 0, phase = 0, stride = 0, timer = 0, pace = 1.4f, fall = 0;
     int bx = 0, bz = 0, c = 0, nbx = 0, nbz = 0, nc = 0;
+    Gait gait;
 };
 struct Particle {
     V3 p, v;
@@ -56,6 +58,8 @@ struct Player {
           hurtAgo = 99;
     int car = -1;
     Look look;
+    Gait gait;
+    float vx = 0, vz = 0, downFor = 0;  // downFor: seconds left on the ground
     int cash = 120;
 };
 enum Mode { M_TITLE, M_PLAY, M_PAUSE, M_CAUGHT, M_DOWN };

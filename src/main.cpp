@@ -211,6 +211,24 @@ static void placePed(const Ped &p) {
     glRotatef(deg(p.yaw), 0, 1, 0);
     glRotatef(-88 * p.fall, 1, 0, 0);
 }
+static void drawHeld(const Gait &g, const void *who, V3 at, float yaw) {  // the stunner
+    V3 h, f, u;
+    if (g.aim < .3f || g.down || !handAt(who, false, h, f, u)) return;
+    V3 r = cross(u, f);
+    float m[16] = {r.x, r.y, r.z, 0, u.x, u.y, u.z, 0, f.x, f.y, f.z, 0, h.x, h.y, h.z, 1};
+    glPushMatrix();
+    glTranslatef(at.x, at.y, at.z);
+    glRotatef(deg(yaw), 0, 1, 0);
+    glMultMatrixf(m);
+    material(MAT_CARPAINT);
+    glBegin(GL_QUADS);
+    glColor3f(.10f, .11f, .12f);
+    box(-.016f, -.07f, -.03f, .016f, .03f, .03f);
+    glColor3f(.12f, .55f, .60f);
+    box(-.022f, .03f, -.05f, .022f, .085f, .17f);
+    glEnd();
+    glPopMatrix();
+}
 static void drawActors(bool shadow, const View &view) {
     for (const Car &c : G.cars) {
         if (!c.active || !visible(view, c.x, c.z, 4)) continue;
@@ -229,7 +247,13 @@ static void drawActors(bool shadow, const View &view) {
                 glPushMatrix();
                 glTranslatef(0, cng ? .02f : .22f, cng ? .02f : .10f);
                 glScalef(.86f, .86f, .86f);
-                if (cng)
+                if (havePeople()) {
+                    Gait g;
+                    g.act = cng ? ACT_DRIVE : ACT_PEDAL;
+                    g.clock = G.time + c.type;
+                    g.cycle = std::fmod(turn / (2 * PI) + 10, 1.f);
+                    drawBody(c.ai == AI_PLAYER ? G.pl.look : c.driver, g, V3(), 0, d, &c, shadow);
+                } else if (cng)
                     drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, 0, 0, 0, true);
                 else
                     drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, turn, .75f, 0, false);
@@ -239,7 +263,15 @@ static void drawActors(bool shadow, const View &view) {
                     glTranslatef(c.lane % 2 ? .2f : -.2f, cng ? -.02f : .12f, cng ? -.86f : -.74f);
                     glScalef(.84f, .84f, .84f);
                     Look l = {c.driver.skin, c.paint, c.driver.legs, c.driver.hair, false};
-                    drawPerson(l, 0, 0, 0, true);
+                    l.body = c.driver.body * 7 + c.lane + 3;
+                    if (havePeople()) {
+                        Gait g;
+                        g.act = ACT_SIT;
+                        g.clock = G.time * .8f + c.lane;
+                        l.body = 1 + l.body % (peopleCount() - 1);
+                        drawBody(l, g, V3(), 0, d, &c.driver, shadow);
+                    } else
+                        drawPerson(l, 0, 0, 0, true);
                     glPopMatrix();
                 }
             }
@@ -251,6 +283,11 @@ static void drawActors(bool shadow, const View &view) {
         if (!p.active || !visible(view, p.x, p.z, 2)) continue;
         float d = dist2d(p.x, p.z, view.eye.x, view.eye.z);
         if (d > (shadow ? 60 : 170)) continue;
+        if (havePeople()) {
+            drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .13f, p.z), p.yaw, d, &p, shadow);
+            if (!shadow) drawHeld(p.gait, &p, V3(p.x, p.y + .13f, p.z), p.yaw);
+            continue;
+        }
         glPushMatrix();
         placePed(p);
         drawPerson(p.look, p.phase, p.stride, 0, false);
@@ -258,6 +295,11 @@ static void drawActors(bool shadow, const View &view) {
     }
     if (G.pl.car < 0 && G.mode != M_TITLE && (shadow || camDist > 1.1f)) {
         const Player &p = G.pl;
+        if (havePeople()) {
+            drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .12f, p.z), p.yaw, 0, &p, shadow);
+            if (!shadow) drawHeld(p.gait, &p, V3(p.x, p.y + .12f, p.z), p.yaw);
+            return;
+        }
         glPushMatrix();
         glTranslatef(p.x, p.y + .12f, p.z);
         glRotatef(deg(p.yaw), 0, 1, 0);
@@ -538,6 +580,7 @@ static void queueLights(const Light &L) {
             }
 }
 static void renderWorld() {
+    peopleFrame();
     Light L = lightNow();
     if (quality != Q_CLASSIC) {
         queueLights(L);
@@ -979,6 +1022,19 @@ int main(int argc, char **argv) {
         if (s == "pause") G.mode = M_PAUSE;
         for (int i = 0; i < secs * 60; i++) {
             if (s == "heat") G.heat = std::max(G.heat, 3.f);
+            if (s == "run") keys['w'] = true, shiftHeld = true, keys[' '] = pick == 2 && i > secs * 60 - 18;
+            if (s == "aim") keys['w'] = pick < 2, keys['d'] = pick == 1, keys['f'] = i % 20 == 0;
+            if (s == "hit" && i == (int)(secs * 60) - pick) {  // --car N frames ago a car ran the player over
+                Car *c = 0;
+                for (Car &k : G.cars)
+                    if (k.active) c = &k;
+                V3 r = rightOf(G.pl.yaw);
+                c->x = G.pl.x - r.x * 3;
+                c->z = G.pl.z - r.z * 3;
+                c->yaw = std::atan2(r.x, r.z);
+                c->vx = r.x * 13;
+                c->vz = r.z * 13;
+            }
             step(1 / 60.f);
             updateCamera(1 / 60.f);
         }
@@ -989,6 +1045,28 @@ int main(int argc, char **argv) {
             G.mode = M_TITLE;
             G.time = 20;
             quiet = true;
+        }
+        if (s.compare(0, 6, "people") == 0) {
+            // everyone in a row, --car N looks at one, --turn A walks round
+            G.cars.clear();
+            G.peds.assign(peopleCount(), Ped());
+            for (size_t i = 0; i < G.peds.size(); i++) {
+                Ped &p = G.peds[i];
+                V3 r = rightOf(G.camYaw), f = fwdOf(G.camYaw);
+                p.active = true;
+                p.look.body = (int)i;
+                p.x = G.pl.x + f.x * 12 + r.x * ((float)i - G.peds.size() / 2.f) * .8f;
+                p.z = G.pl.z + f.z * 12 + r.z * ((float)i - G.peds.size() / 2.f) * .8f;
+                p.yaw = G.camYaw + PI;
+                p.gait.clock = i * 1.3f;
+                if (s == "people-run") p.gait.speed = i * .4f;
+                if (s == "people-aim") p.gait.aim = 1, p.gait.hold = (int)i % 2;
+                for (int k = 0; k < 40; k++) moveGait(p.gait, p.look, p.gait.speed, .02f + i * .003f);
+                if (s == "people-fall") {
+                    fallGait(p.gait, p.look, V3(p.x, .13f, p.z), p.yaw, V3(3, 2, 3), (float)i - 8);
+                    for (int k = 0; k < (int)i * 6; k++) ragStep(p.gait, 1 / 60.f);
+                }
+            }
         }
         updateCamera(0);
         if (wav) {  // --wav FILE writes what the player would hear
@@ -1015,10 +1093,18 @@ int main(int argc, char **argv) {
             view.right = norm(cross(view.fwd, V3(0, 1, 0)));
             view.up = cross(view.right, view.fwd);
         }
+        if (s.compare(0, 6, "people") == 0) {
+            const Ped &p = G.peds[(size_t)clampf(pick, 0, G.peds.size() - 1.f)];
+            float a = p.yaw + turn, d = secs;
+            view.eye = V3(p.x + std::sin(a) * d, 1.5f, p.z + std::cos(a) * d);
+            view.fwd = norm(V3(p.x, d < 2 ? 1.55f : 1.0f, p.z) - view.eye);
+            view.right = norm(cross(view.fwd, V3(0, 1, 0)));
+            view.up = cross(view.right, view.fwd);
+        }
         for (int k = 0; k < 5; k++) renderWorld();
         int t0 = glutGet(GLUT_ELAPSED_TIME);
         renderWorld();
-        if (s != "cars") drawHud(winW, winH, bigMap);
+        if (s != "cars" && s.compare(0, 6, "people") != 0) drawHud(winW, winH, bigMap);
         glFinish();
         std::printf("frame %d ms, gl error %d\n", glutGet(GLUT_ELAPSED_TIME) - t0, glGetError());
         savePpm(shot);

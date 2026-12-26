@@ -116,6 +116,10 @@ freeglut is already in the project, so there is nothing else to install. If you 
 - Linux: `sudo apt install g++ cmake freeglut3-dev`, then `cmake -S . -B build && cmake --build build && ./build/portcalder`
 - Mac: install CMake and run the same `cmake` commands. GLUT comes with macOS. This has not been tested on a Mac.
 
+## People
+
+You wear a black leather jacket, everyone else has everyday clothes. Bodies walk and run with recorded human movement, take time to start, turn and stop, and fall for real when a car hits them. The models are from Microsoft's free Rocketbox library, see [people/CREDITS.md](people/CREDITS.md). Keep the `people` folder next to the game: without it, simple figures are drawn instead.
+
 ## Where things are
 
 | File | What it holds |
@@ -129,6 +133,7 @@ freeglut is already in the project, so there is nothing else to install. If you 
 | `src/render.cpp`, `src/shaders.h` | Shader renderer, PBR textures, reflections, bloom, volumetric light, color grading |
 | `src/sound.cpp` | All sounds and the radio, synthesized live |
 | `src/game.cpp` | Driving physics, traffic, pedestrians, patrol and jobs |
+| `src/people.cpp` | The bodies: walking, running, aiming, falling and getting up |
 | `src/hud.cpp` | Map, meters, text and menus |
 
 Good first changes: car speed and grip in the `SPEC` table (`cars.cpp`), jobs in `writeMissions()` (`game.cpp`), and which district goes where in `zoneOf()` (`world.cpp`).

@@ -53,6 +53,7 @@ void drawPlates(int type, const std::string &plate, float dist);
 struct Look {
     V3 skin, top, legs, hair;
     bool bag;
+    int body;  // which model from people/, 0 is the player
 };
 void drawPerson(const Look &l, float phase, float stride, float aim, bool sit);
 void drawTree(int kind);                                                    // 0,1 leafy, 2 palm
