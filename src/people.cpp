@@ -555,11 +555,12 @@ static int frameNo = 0;
 void peopleFrame() {
     frameNo++;
     if (frameNo % 200 == 0)
-        for (std::map<const void *, Drawn>::iterator i = drawn.begin(); i != drawn.end();)
+        for (std::map<const void *, Drawn>::iterator i = drawn.begin(); i != drawn.end();) {
             if (frameNo - i->second.frame > 100)
                 drawn.erase(i++);
             else
                 ++i;
+        }
 }
 static void skinMesh(const Body &b, Drawn &d) {
     struct M {
