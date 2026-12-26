@@ -65,7 +65,7 @@ int lightFor(int i, int j, int d, float t);
 
 struct View {
     V3 eye, fwd, right, up;
-    float fogEnd;
+    float fogStart, fogEnd;
 };
 bool visible(const View &v, float x, float z, float r);
 struct Sign {

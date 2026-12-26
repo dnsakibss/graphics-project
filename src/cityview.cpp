@@ -364,7 +364,7 @@ static void makeBase(bool pbr) {
     glColor3f(.60f, .57f, .52f);
     glBegin(GL_QUADS);
     float m = 1700;
-    int n = 12;
+    int n = pbr ? 12 : 110;  // classic fog is worked out at the corners, so the pieces must be small
     for (int i = 0; i < n; i++)
         for (int j = 0; j < n; j++) {
             float x0 = mix(mapX0 - m, mapX1 + m, (float)i / n), x1 = mix(mapX0 - m, mapX1 + m, (i + 1.f) / n),

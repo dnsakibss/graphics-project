@@ -67,6 +67,11 @@
 			<Add option="-O2" />
 			<Add option="-Wall" />
 		</Compiler>
+		<Unit filename="icon/portcalder.rc">
+			<Option compilerVar="WINDRES" />
+			<Option target="Win64" />
+			<Option target="Win32" />
+		</Unit>
 		<Unit filename="src/carlamps.cpp" />
 		<Unit filename="src/carlamps.h" />
 		<Unit filename="src/carmodel.cpp" />

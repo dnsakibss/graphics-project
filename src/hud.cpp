@@ -7,6 +7,7 @@ static float textW(const char *s, float size) {
     for (; *s; s++) w += glutStrokeWidth(GLUT_STROKE_ROMAN, *s);
     return w * size / 119.05f;
 }
+static float hudScale = 1;  // window pixels per HUD unit
 static void text(float x, float y, float size, const char *s, V3 c, float a = 1, int align = 0,
                  float weight = .11f) {  // align -1 right, 0 left, 1 centre
     float k = size / 119.05f, w = textW(s, size);
@@ -20,7 +21,7 @@ static void text(float x, float y, float size, const char *s, V3 c, float a = 1,
                 glPushMatrix();
                 glTranslatef(x + std::cos(t) * q, y + std::sin(t) * q, 0);
                 glScalef(k, k, 1);
-                glLineWidth(std::max(1.5f, size * .035f));
+                glLineWidth(std::max(1.5f, size * .035f * hudScale));
                 if (pass)
                     glColor4f(c.x, c.y, c.z, a);
                 else
@@ -34,7 +35,7 @@ static void text(float x, float y, float size, const char *s, V3 c, float a = 1,
         glPushMatrix();
         glTranslatef(x, y, 0);
         glScalef(k, k, 1);
-        glLineWidth(std::max(1.2f, size * weight + (pass ? 0 : 2.6f)));
+        glLineWidth(std::max(1.2f, (size * weight + (pass ? 0 : 2.6f)) * hudScale));
         if (pass)
             glColor4f(c.x, c.y, c.z, a);
         else
@@ -60,7 +61,7 @@ static void disc(float x, float y, float r, V3 c, float a, int n = 40) {
     glEnd();
 }
 static void arc(float x, float y, float r, float a0, float a1, float w, V3 c, float a) {
-    glLineWidth(w);
+    glLineWidth(w * hudScale);
     glColor4f(c.x, c.y, c.z, a);
     glBegin(GL_LINE_STRIP);
     for (int i = 0; i <= 48; i++) {
@@ -114,7 +115,7 @@ static void mapWorld(float range) {
     else
         portMap();
     std::vector<V3> r = routeTo(V3(G.pl.x, G.pl.y, G.pl.z), G.goal.pos);
-    glLineWidth(5);
+    glLineWidth(5 * hudScale);
     col(AMBER);
     glBegin(GL_LINE_STRIP);
     for (size_t i = 0; i < r.size(); i++) glVertex2f(-r[i].x, r[i].z);
@@ -223,9 +224,11 @@ static void controls(float x, float y, float s) {
                                  {"R / V", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},
                                   {"T", "Skip ahead two hours"},
-                                 {"F3 / L", "Show fps / 60 fps limit on or off"},
+                                 {"B", "Change the weather"},
+                                 {"F3 / L", "Fps display / 60 fps limit on or off"},
+                                 {"F11", "Full screen or window"},
                                  {"P or Esc", "Pause"}};
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 18; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
@@ -314,6 +317,31 @@ static void gunList(float W, float H) {
 }
 bool hudOff;
 std::string speedText;
+// The weather buttons of the pause screen, in HUD units.
+static const float WB_W = 118, WB_H = 34, WB_GAP = 10, WB_Y = 98;
+static float hudUnit(int w, int h) {
+    return clampf(std::min(h / 720.f, w / 900.f), .7f, 3.f);
+}
+static float weatherX(int i, float W) {
+    return W / 2 + (i - W_KINDS / 2.f) * (WB_W + WB_GAP) + WB_GAP / 2;
+}
+int weatherButtonAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h);
+    x /= u;
+    y = (h - y) / u;
+    for (int i = 0; i < W_KINDS; i++)
+        if (x >= weatherX(i, w / u) && x < weatherX(i, w / u) + WB_W && y >= WB_Y && y < WB_Y + WB_H) return i;
+    return -1;
+}
+static void weatherButtons(float W) {
+    text(W / 2, WB_Y + WB_H + 12, 15, "Weather (click, or press B)", CREAM, 1, 1);
+    for (int i = 0; i < W_KINDS; i++) {
+        float x = weatherX(i, W);
+        bool on = i == weather;
+        rect(x, WB_Y, WB_W, WB_H, on ? AMBER : V3(.16f, .26f, .31f), 1);
+        text(x + WB_W / 2, WB_Y + 11, 14, WEATHER_NAMES[i], on ? V3(.05f, .08f, .10f) : CREAM, 1, 1);
+    }
+}
 void drawHud(int w, int h, bool bigMap) {
     if (hudOff) return;
     glMatrixMode(GL_PROJECTION);
@@ -328,7 +356,8 @@ void drawHud(int w, int h, bool bigMap) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_LINE_SMOOTH);
-    float u = clampf(h / 720.f, .7f, 2.f), W = w / u, H = h / u;
+    float u = hudUnit(w, h), W = w / u, H = h / u;
+    hudScale = u;
     glScalef(u, u, 1);
     char b[128];
     if (G.mode == M_TITLE) {
@@ -349,6 +378,7 @@ void drawHud(int w, int h, bool bigMap) {
             text(70, H - 290, 78, "CALDER", AMBER, 1, 0, .13f);
             text(74, H - 330, 17, "An open city, a fast courier and a lot of bad parking", CREAM);
         }
+        text(W - 24, 24, 12, GAME_VERSION, CREAM, 1, -1);
         if (maps.size() > 1) {
             text(74, 236, 13, "Choose a map with the left and right arrows", CREAM);
             text(74, 204, 21, ("<  " + maps[mapNow].title + "  >").c_str(), AMBER);
@@ -505,18 +535,19 @@ void drawHud(int w, int h, bool bigMap) {
              CREAM, 1, 1);
     }
     if (G.mode == M_PAUSE) {
-        rect(0, 0, W, H, V3(.03f, .08f, .11f), .82f);
-        text(W / 2, H - 130, 40, "PAUSED", AMBER, 1, 1);
-        controls(W / 2 - 60, H - 180, 14.5f);
-        text(W / 2, 62, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
+        rect(0, 0, W, H, V3(.03f, .08f, .11f), .84f);
+        text(W / 2, H - 80, 40, "PAUSED", AMBER, 1, 1);
+        controls(W / 2 - 60, H - 122, 12.5f);
+        weatherButtons(W);
+        text(W / 2, 56, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
-        rect(W - 474, H - 596, 458, 434, V3(.04f, .07f, .09f), .72f);
-        controls(W - 330, H - 190, 12.5f);
+        rect(W - 474, H - 616, 458, 454, V3(.04f, .07f, .09f), .72f);
+        controls(W - 330, H - 190, 12.2f);
     }
     if (!speedText.empty()) {
-        rect(W / 2 - 175, H - 34, 350, 26, V3(.04f, .07f, .09f), .72f);
-        text(W / 2, H - 27, 13, speedText.c_str(), CREAM, 1, 1);
+        rect(W / 2 - 200, 6, 400, 26, V3(.04f, .07f, .09f), .72f);
+        text(W / 2, 13, 13, speedText.c_str(), CREAM, 1, 1);
     }
     glDisable(GL_LINE_SMOOTH);
 }

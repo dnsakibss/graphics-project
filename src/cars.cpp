@@ -770,7 +770,7 @@ void drawPlates(int t, const std::string &plate, float dist) {  // two lines, sp
         glColor3f(.95f, .95f, .90f);
     else
         glColor3f(.03f, .03f, .03f);
-    glLineWidth(clampf(9 / std::max(dist, 1.f), 1, 3));
+    glLineWidth(clampf(9 / std::max(dist, 1.f), 1, 3) * std::max(lineScale, .5f));
     glNormal3f(0, 0, 1);
     for (int e = 0; e < 2; e++) {
         V3 p = plateAt(t, e == 0);

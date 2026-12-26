@@ -1197,7 +1197,7 @@ void drawSign(const Sign &s, float d, float night) {
         glScalef(k, k, k);
         col(s.color, .75f + .25f * night);
         fx(s.wide > 0 ? 1.1f + 3 * night : 2.2f + 5.5f * night, true);
-        glLineWidth(clampf(110 * s.size / std::max(d, 1.f), 1, 6));
+        glLineWidth(clampf(110 * s.size / std::max(d, 1.f), 1, 6) * std::max(lineScale, .5f));
         for (const char *c = s.text; *c; c++) glutStrokeCharacter(GLUT_STROKE_ROMAN, *c);
     }
     glPopMatrix();
