@@ -10,8 +10,13 @@ Drive a courier's Toyota Corolla Fielder through Dhaka, Chattogram and Sylhet, o
 
 ## Pictures
 
+![The Padma Bridge crossing the river on its piers](docs/padma-bridge.jpg)
+
+The Padma Bridge
+
 | | |
 | --- | --- |
+| ![Buses on the Padma Bridge in the evening](docs/padma-bridge-evening.jpg) On the Padma Bridge in the evening | ![The Dhaka-Mawa Expressway beside the railway viaduct](docs/expressway.jpg) The Dhaka-Mawa Expressway |
 | ![Bosila Mor, where Bosila Road meets the Beribadh](docs/bosila-mor.jpg) Bosila Mor on the Beribadh | ![Bosila Bridge over the river](docs/bosila-bridge.jpg) Bosila Bridge |
 | ![Mohammadpur bus stand](docs/mohammadpur.jpg) Mohammadpur bus stand | ![The Parliament building behind its brick plaza](docs/parliament.jpg) The Parliament |
 | ![Traffic near Kuril in the morning](docs/kuril-day.jpg) Kuril, Dhaka, by day | ![Shop signs lit up in Dhanmondi](docs/dhanmondi-evening.jpg) Dhanmondi, Dhaka, in the evening |
@@ -23,9 +28,10 @@ Port Calder, the invented city
 
 ## What is in it
 
-- One joined map of Dhaka, 10.7 by 12.5 km, from Mirpur and the Savar road to Bosila Bridge, Dhanmondi and Gulistan
+- One joined map, 21.8 by 47.2 km, from Mirpur and the Savar road through Dhaka and Keraniganj, down the expressway to Mawa and over the Padma Bridge to Jajira
+- Two ways to the bridge: over Bosila Bridge and through Keraniganj, or from Dhanmondi by New Market, Dhaka University and Gulistan
 - Maps of Kuril, Chattogram and Sylhet, and one invented city
-- A list of 29 places in Dhaka to go to at once (press J)
+- A list of 49 places to go to at once (press J)
 - 15 detailed car models, plus CNGs, cycle rickshaws and city buses
 - Five story jobs on each map, then endless timed deliveries
 - Traffic, traffic lights, pedestrians and police who chase you
@@ -53,7 +59,7 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | 1 to 6, or mouse wheel | Choose a weapon |
 | X | Reload |
 | H | Horn |
-| M | City map |
+| M | Map of the area around you, press again for the whole map |
 | J | List of places to go to: click one, or use the arrow keys and Enter |
 | R | Next radio station, in a car |
 | V | Sound on or off |
@@ -95,13 +101,15 @@ Pick a map on the title screen with the left and right arrow keys.
 
 | Map | What is in it |
 | --- | --- |
-| Dhaka: Mirpur to Gulistan | Mohammadpur, Bosila Road and Bridge, the Beribadh with Dhaka Uddan and Chandrima Model Town, Gabtoli and the Savar road, Mirpur, Dhanmondi, New Market, Dhaka University and Gulistan, with the metro line |
+| Dhaka to the Padma Bridge | Mohammadpur, Bosila Road and Bridge, the Beribadh with Dhaka Uddan and Chandrima Model Town, Gabtoli and the Savar road, Mirpur, Dhanmondi, New Market, Dhaka University and Gulistan, with the metro line. Then Keraniganj, the Dhaka-Mawa Expressway with its service roads and toll plazas, Mawa, the Padma Bridge and Jajira |
 | Kuril and Bashundhara | Real streets, building outlines, the Kuril flyover and the expressways |
 | Chattogram | GEC, Tiger Pass and Lalkhan Bazar with the long flyover. The ground is flat, without the real hills |
 | Sylhet | Zindabazar and Ambarkhana, with the Surma river and its bridges |
 | Port Calder | The original invented city |
 
 Street names, street shapes and building outlines are real. In the joined Dhaka map most building heights come from satellite measurements too, and the widths of streets are worked out from the space between the buildings. The heights of bridges and embankments, the plants on the dividers and all facades are estimates. The Parliament, Shaheed Minar and the Rayer Bazar memorial are simplified models. Large name boards carry real names from the map data. Shop signs, characters and stories are invented, and the facades are generated, so ordinary buildings do not look like the real ones.
+
+The Padma Bridge follows its published measurements: 6.15 km, 41 spans of 150 m on 42 piers, a 22 m wide road deck with four lanes, and one railway track below it inside the steel truss. The exact truss members, the shape of the pier heads, the height of the road above the ground, the slopes of the approaches, the fields and the village trees are estimates. Outside the city only the main roads and the roads around them are included, so the ground beyond them is open country.
 
 Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` and, for the joined Dhaka map, `tools/make_dhaka.py` turn that data into the files in `maps/`. Building heights in the Dhaka map: Google Open Buildings 2.5D Temporal dataset, CC BY 4.0. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
 

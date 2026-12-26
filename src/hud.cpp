@@ -220,7 +220,7 @@ static void controls(float x, float y, float s) {
                                  {"1 to 6, or wheel", "Choose a weapon"},
                                  {"X", "Reload"},
                                  {"H", "Horn"},
-                                 {"M", "City map"},
+                                 {"M", "Map near you, then the whole map"},
                                  {"J", "Go to a place in the city"},
                                  {"R / V", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},

@@ -1352,7 +1352,7 @@ void cityBuildView() {
             q.b = d.a + f * ((i + 1.f) / n);
             for (int k = 0; k < 4 && !d.deck; k++) {
                 V3 p = mix(q.a, q.b, k / 3.f);
-                q.w = std::min(q.w, roadGap(p.x, p.z, 0) - .05f);
+                q.w = std::min(q.w, roadGap(p.x, p.z, cityHeight(p.x, p.z, 0) + 2.2f) - .05f);  // the foot of a ramp counts too
             }
             if (q.w < .15f) continue;
             if (!pieces.empty() && len(pieces.back().b - q.a) < .01f && std::fabs(pieces.back().w - q.w) < .12f && pieces.back().deck == q.deck) {
