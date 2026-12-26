@@ -214,7 +214,7 @@ static void controls(float x, float y, float s) {
                                  {"H", "Horn"},
                                  {"M", "City map"},
                                  {"R / V", "Radio / sound on or off"},
-                                  {"G", "Graphics quality"},
+                                  {"G", "Better graphics: fast, then full"},
                                   {"T", "Skip ahead two hours"},
                                  {"P or Esc", "Pause"}};
     for (int i = 0; i < 12; i++) {

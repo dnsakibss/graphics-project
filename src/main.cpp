@@ -725,7 +725,7 @@ static void keyDown(unsigned char k, int, int) {
         applyCursor();
     }
     if (k == 'g' && shaders) {
-        quality = (Quality)((quality + 1) % 3);
+        quality = (Quality)((quality + 2) % 3);  // classic, fast, full
         static const char *NAMES[] = {"Graphics: full", "Graphics: fast", "Graphics: classic"};
         G.note = NAMES[quality];
         G.noteTime = 3;
@@ -905,7 +905,7 @@ int main(int argc, char **argv) {
     glutCreateWindow("Port Calder");
     glEnable(GL_MULTISAMPLE);
     const char *city = "", *wav = 0, *shot = 0, *scene = "walk";
-    bool classic = false, fast = false;
+    bool full = false, fast = false;
     float hour = -1, px = -1e6f, pz = 0, yaw = 9, secs = 4, pick = C_WAGON, turn = .6f;
     bool check = false, bot = false, rain = false, map = false;
     for (int i = 1; i < argc; i++) {
@@ -914,7 +914,7 @@ int main(int argc, char **argv) {
         if (a == "--check") check = true;
         if (a == "--rain") rain = true;
         if (a == "--map") map = true;
-        if (a == "--classic") classic = true;
+        if (a == "--full") full = true;
         if (a == "--fast") fast = true;
         if (i + 1 < argc) {
             if (a == "--city")
@@ -954,7 +954,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     shaders = !bot && initRenderer();
-    quality = !shaders || classic ? Q_CLASSIC : fast ? Q_FAST : Q_FULL;
+    quality = shaders && full ? Q_FULL : shaders && fast ? Q_FAST : Q_CLASSIC;
     glGetError();
     if (!bot && !shot) rng = Rng((unsigned)std::time(0) | 1);
     newGame();
