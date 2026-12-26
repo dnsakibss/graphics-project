@@ -126,6 +126,10 @@ static void mapDots(float s) {
             bool f = std::fmod(G.time, .5f) < .25f;
             disc(-c.x, c.z, 4.5f * s, f ? CORAL : TEAL, 1, 12);
         }
+    for (const GunShop &g : gunShops) {
+        disc(-g.at.x, g.at.z, 6 * s, V3(.12f, .04f, .03f), .9f, 4);
+        disc(-g.at.x, g.at.z, 4.4f * s, V3(1, .42f, .26f), 1, 4);
+    }
     disc(-GARAGE.x, GARAGE.z, 5 * s, TEAL, 1, 4);
     disc(-CLINIC.x, CLINIC.z, 4 * s, V3(.6f, 1, .7f), 1, 4);
     if (G.goal.on) {
@@ -210,17 +214,102 @@ static void controls(float x, float y, float s) {
                                  {"Shift", "Sprint"},
                                  {"Space", "Jump, or handbrake in a car"},
                                  {"E", "Enter or leave a car"},
-                                 {"Left click or F", "Fire the stunner"},
+                                 {"Left click or F", "Fire"},
+                                 {"Right click or C", "Aim"},
+                                 {"1 to 6, or wheel", "Choose a weapon"},
+                                 {"X", "Reload"},
                                  {"H", "Horn"},
                                  {"M", "City map"},
                                  {"R / V", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},
                                   {"T", "Skip ahead two hours"},
                                  {"P or Esc", "Pause"}};
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 15; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
+}
+static void gunIcon(int kind, float x, float y, float s) {  // seen from the side
+    glPushMatrix();
+    glTranslatef(x, y, 0);
+    glScalef(s, s, .001f);
+    glRotatef(90, 0, 1, 0);
+    drawGun(kind);
+    glPopMatrix();
+}
+static void gunReadout(float W) {
+    const Player &p = G.pl;
+    const Gun &g = GUNS[p.gun];
+    float x = W - 28, y = p.car >= 0 ? 196 : 34;
+    char b[64];
+    rect(x - 196, y - 14, 208, 66, V3(.62f, .66f, .70f), .42f);
+    float len = GUNS[p.gun].muzzle + (p.gun >= G_SHOTGUN ? .36f : p.gun == G_SMG ? .30f : .05f), s = std::min(105 / len, 330.f);
+    gunIcon(p.gun, x - 186 + (len - g.muzzle) * s, y + 14, s);
+    if (p.gun) {
+        std::snprintf(b, sizeof b, "%d", p.mag[p.gun]);
+        text(x - 34, y + 16, 24, b, p.mag[p.gun] ? CREAM : CORAL, 1, -1);
+        std::snprintf(b, sizeof b, "%d", p.ammo[p.gun]);
+        text(x, y + 16, 13, b, CREAM, 1, -1);
+    }
+    text(x, y - 6, 11, p.reload > 0 ? "Reloading" : g.name, p.reload > 0 ? AMBER : CREAM, 1, -1);
+}
+static void scopeView(float W, float H) {
+    float cx = W / 2, cy = H / 2, R = H * .44f;
+    glColor4f(.01f, .012f, .015f, 1);
+    glBegin(GL_QUAD_STRIP);
+    for (int i = 0; i <= 64; i++) {
+        float a = i * 2 * PI / 64;
+        glVertex2f(cx + std::cos(a) * R, cy + std::sin(a) * R);
+        glVertex2f(cx + std::cos(a) * (W + H), cy + std::sin(a) * (W + H));
+    }
+    glEnd();
+    rect(cx - R, cy - .6f, R - 10, 1.2f, V3(), .9f);
+    rect(cx + 10, cy - .6f, R - 10, 1.2f, V3(), .9f);
+    rect(cx - .6f, cy - R, 1.2f, R - 10, V3(), .9f);
+    rect(cx - .6f, cy + 10, 1.2f, R - 10, V3(), .9f);
+    disc(cx, cy, 1.6f, CORAL, 1, 10);
+}
+static void gunCross(float x, float y) {
+    float k = 5 + G.kick * 260 + GUNS[G.pl.gun].spread * (G.aiming ? 180 : 420) + len(V3(G.pl.vx, 0, G.pl.vz)) * 1.4f;
+    for (int pass = 0; pass < 2; pass++) {
+        V3 c = pass ? CREAM : V3(.03f, .04f, .05f);
+        float t = pass ? .8f : 1.8f, a = pass ? .95f : .5f;
+        rect(x - k - 8, y - t, 8, 2 * t, c, a);
+        rect(x + k, y - t, 8, 2 * t, c, a);
+        rect(x - t, y - k - 8, 2 * t, 8, c, a);
+        rect(x - t, y + k, 2 * t, 8, c, a);
+    }
+}
+static void gunList(float W, float H) {
+    float w = std::min(W - 60, 860.f), x = (W - w) / 2, row = 74, top = H / 2 + 150;
+    char b[96];
+    rect(0, 0, W, H, V3(.03f, .06f, .08f), .55f);
+    rect(x, top - 5 * row - 60, w, 5 * row + 132, V3(.05f, .08f, .10f), .93f);
+    rect(x, top + 68, w, 4, V3(.75f, .20f, .12f), 1);
+    text(x + 24, top + 24, 26, gunShopName(), AMBER);
+    std::snprintf(b, sizeof b, "$%d", G.pl.cash);
+    text(x + w - 24, top + 24, 26, b, V3(.62f, .95f, .62f), 1, -1);
+    for (int k = 1; k < G_KINDS; k++) {
+        const Gun &g = GUNS[k];
+        float y = top - k * row;
+        int price = G.pl.own[k] ? g.boxPrice : g.price;
+        bool can = G.pl.cash >= price;
+        rect(x + 12, y + 3, w - 24, row - 7, G.pl.own[k] ? V3(.13f, .30f, .24f) : V3(.55f, .60f, .64f), G.pl.own[k] ? .55f : .16f);
+        rect(x + 58, y + 7, 196, row - 15, V3(.70f, .74f, .77f), .75f);
+        std::snprintf(b, sizeof b, "%d", k);
+        text(x + 34, y + 28, 22, b, AMBER, 1, 1);
+        gunIcon(k, x + (k < G_SHOTGUN ? 142 : 130), y + 34, k == G_PISTOL ? 235.f : k == G_SMG ? 190.f : 150.f);
+        text(x + 272, y + 42, 17, g.name, CREAM);
+        text(x + 272, y + 20, 10.5f, g.about, CREAM);
+        std::snprintf(b, sizeof b, "$%d", price);
+        text(x + w - 28, y + 40, 18, b, can ? V3(.62f, .95f, .62f) : CORAL, 1, -1);
+        if (G.pl.own[k])
+            std::snprintf(b, sizeof b, "+%d rounds, you have %d", g.box, G.pl.mag[k] + G.pl.ammo[k]);
+        else
+            std::snprintf(b, sizeof b, "with %d rounds", g.mag + g.box);
+        text(x + w - 28, y + 20, 10.5f, b, CREAM, 1, -1);
+    }
+    text(W / 2, top - 5 * row - 36, 14, "Press 1 to 5 to buy, E to leave", TEAL, 1, 1);
 }
 bool hudOff;
 void drawHud(int w, int h, bool bigMap) {
@@ -312,11 +401,22 @@ void drawHud(int w, int h, bool bigMap) {
         text(68, H - 184, 14, "Respray garage", CREAM);
         disc(50, H - 206, 7, V3(.6f, 1, .7f), 1, 4);
         text(68, H - 212, 14, "Clinic", CREAM);
+        disc(50, H - 234, 7, V3(1, .42f, .26f), 1, 4);
+        text(68, H - 240, 14, "Gun shop", CREAM);
         text(40, 40, 14, "M closes the map", CREAM);
         glDisable(GL_LINE_SMOOTH);
         return;
     }
+    if (G.shop >= 0) {
+        gunList(W, H);
+        if (G.noteTime > 0) text(W / 2, 40, 18, G.note.c_str(), TEAL, clampf(G.noteTime, 0, 1), 1);
+        glDisable(GL_LINE_SMOOTH);
+        return;
+    }
+    bool scope = G.aiming && G.pl.gun == G_MARKSMAN && G.pl.gait.aim > .6f && G.pl.car < 0;
+    if (scope) scopeView(W, H);
     miniMap(124, 136, 96);
+    gunReadout(W);
     if (*streetName()) text(28, 246, 14, streetName(), CREAM);
     meter(28, 20, 92, G.pl.health / 100, V3(.42f, .85f, .48f));
     meter(128, 20, 92, G.pl.energy / 100, TEAL);
@@ -365,6 +465,8 @@ void drawHud(int w, int h, bool bigMap) {
         text(x, y - 10, 34, b, CREAM, 1, 1);
         text(x, y - 32, 12, "km/h", CREAM, 1, 1);
         meter(x - 36, y - 54, 72, c.health / 100, c.health < 35 ? CORAL : V3(.85f, .87f, .88f));
+    } else if (G.pl.gun) {
+        if (!scope) gunCross(W / 2, H / 2);
     } else {
         float x = W / 2, y = H / 2;
         glColor4f(1, 1, 1, .55f);
@@ -403,11 +505,11 @@ void drawHud(int w, int h, bool bigMap) {
     if (G.mode == M_PAUSE) {
         rect(0, 0, W, H, V3(.03f, .08f, .11f), .82f);
         text(W / 2, H - 130, 40, "PAUSED", AMBER, 1, 1);
-        controls(W / 2 - 60, H - 200, 16);
+        controls(W / 2 - 60, H - 180, 14.5f);
         text(W / 2, 80, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
-        rect(W - 474, H - 496, 458, 334, V3(.04f, .07f, .09f), .72f);
+        rect(W - 474, H - 571, 458, 409, V3(.04f, .07f, .09f), .72f);
         controls(W - 330, H - 190, 12.5f);
     }
     glDisable(GL_LINE_SMOOTH);

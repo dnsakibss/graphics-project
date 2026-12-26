@@ -7,7 +7,7 @@
 #include <cctype>
 #include <ctime>
 static int winW = 1280, winH = 720;
-static bool keys[256], special[256], mouseFire, bigMap, wantMouse = true, fullscreen, shiftHeld;
+static bool keys[256], special[256], mouseFire, mouseAim, bigMap, wantMouse = true, fullscreen, shiftHeld;
 static bool botMode, quiet, shaders;
 static float camDist = 5, lookIdle = 9, fov = 62;
 static int lastMs, skipWarp;
@@ -45,6 +45,7 @@ static bool sunUp() {
     return G.clock > 5.8f && G.clock < 18.2f;
 }
 
+static float aimZoom = 0;
 static void updateCamera(float dt) {
     if (G.mode == M_TITLE) {
         float a = G.time * .05f + 2.2f;
@@ -78,9 +79,18 @@ static void updateCamera(float dt) {
             G.camPitch += ks * .5f;
             lookIdle = 0;
         }
-        G.camPitch = clampf(G.camPitch, -.35f, 1.1f);
-        float dist = 4.1f, high = 1.55f;
-        fov += ((drive ? 62 + clampf(G.cars[p.car].speed() * .42f, 0, 20) : 62) - fov) * std::min(1.f, 4 * dt);
+        float jolt = G.kick * std::min(1.f, 18 * dt);  // recoil, spread over a few frames
+        static float settle = 0;  // most of the climb comes back by itself
+        settle = std::min(.12f, settle + jolt * .75f);
+        float back = settle * std::min(1.f, 5 * dt);
+        settle -= back;
+        G.kick -= jolt;
+        G.camPitch = clampf(G.camPitch - jolt + back, G.aiming || p.gun ? -.75f : -.35f, 1.1f);
+        bool scope = G.aiming && p.gun == G_MARKSMAN;
+        aimZoom += ((!drive && (G.aiming || (p.gun && p.aim > 0)) ? 1.f : 0.f) - aimZoom) * std::min(1.f, 9 * dt);
+        float dist = mix(4.1f, scope ? .5f : 2.1f, aimZoom), high = mix(1.55f, 1.60f, aimZoom);
+        fov += ((drive ? 62 + clampf(G.cars[p.car].speed() * .42f, 0, 20) : scope ? 16.f : G.aiming ? 46.f : 62.f) - fov) *
+               std::min(1.f, (drive ? 4 : 9) * dt);
         if (drive) {
             const Car &c = G.cars[p.car];
             dist = 6.6f + SPEC[c.type].height * .5f;
@@ -95,7 +105,7 @@ static void updateCamera(float dt) {
         float cp = std::cos(G.camPitch), sp = std::sin(G.camPitch);
         view.fwd = V3(std::sin(G.camYaw) * cp, -sp, std::cos(G.camYaw) * cp);
         V3 r = rightOf(G.camYaw), focus(p.x, p.y + high, p.z);
-        if (!drive) focus = focus + r * .55f;
+        if (!drive) focus = focus + r * mix(.55f, .62f, aimZoom);
         if (insideBuilding(focus.x, focus.y, focus.z)) focus = V3(p.x, p.y + high, p.z);
         float d = dist;
         for (float t = .4f; t < dist + .3f; t += .2f) {
@@ -115,6 +125,8 @@ static void updateCamera(float dt) {
         if (G.shake > 0)
             view.eye =
                 view.eye + V3(std::sin(G.time * 71), std::sin(G.time * 83), std::cos(G.time * 67)) * (G.shake * .16f);
+        G.eye = view.eye;
+        G.ahead = view.fwd;
     }
     view.right = norm(cross(view.fwd, V3(0, 1, 0)));
     view.up = cross(view.right, view.fwd);
@@ -212,25 +224,20 @@ static void placePed(const Ped &p) {
     glRotatef(deg(p.yaw), 0, 1, 0);
     glRotatef(-88 * p.fall, 1, 0, 0);
 }
-static void drawHeld(const Gait &g, const void *who, V3 at, float yaw) {  // the stunner
+static void drawHeld(const Gait &g, const void *who, V3 at, float yaw, int gun) {
     V3 h, f, u;
-    if (g.aim < .3f || g.down || !handAt(who, false, h, f, u)) return;
+    if ((!gun && g.aim < .3f) || g.down || !handAt(who, false, h, f, u)) return;
     V3 r = cross(u, f);
     float m[16] = {r.x, r.y, r.z, 0, u.x, u.y, u.z, 0, f.x, f.y, f.z, 0, h.x, h.y, h.z, 1};
     glPushMatrix();
     glTranslatef(at.x, at.y, at.z);
     glRotatef(deg(yaw), 0, 1, 0);
     glMultMatrixf(m);
-    material(MAT_CARPAINT);
-    glBegin(GL_QUADS);
-    glColor3f(.10f, .11f, .12f);
-    box(-.016f, -.07f, -.03f, .016f, .03f, .03f);
-    glColor3f(.12f, .55f, .60f);
-    box(-.022f, .03f, -.05f, .022f, .085f, .17f);
-    glEnd();
+    drawGun(gun);
     glPopMatrix();
 }
 static void drawActors(bool shadow, const View &view) {
+    drawGunShops(view, G.time, shadow);
     for (const Car &c : G.cars) {
         if (!c.active || !visible(view, c.x, c.z, 4)) continue;
         float d = dist2d(c.x, c.z, view.eye.x, view.eye.z);
@@ -287,7 +294,7 @@ static void drawActors(bool shadow, const View &view) {
         if (d > (shadow ? 60 : 170)) continue;
         if (havePeople()) {
             drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .13f, p.z), p.yaw, d, &p, shadow);
-            if (!shadow) drawHeld(p.gait, &p, V3(p.x, p.y + .13f, p.z), p.yaw);
+            drawHeld(p.gait, &p, V3(p.x, p.y + .13f, p.z), p.yaw, 0);
             continue;
         }
         glPushMatrix();
@@ -299,7 +306,7 @@ static void drawActors(bool shadow, const View &view) {
         const Player &p = G.pl;
         if (havePeople()) {
             drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .12f, p.z), p.yaw, 0, &p, shadow);
-            if (!shadow) drawHeld(p.gait, &p, V3(p.x, p.y + .12f, p.z), p.yaw);
+            drawHeld(p.gait, &p, V3(p.x, p.y + .12f, p.z), p.yaw, p.gun);
             return;
         }
         glPushMatrix();
@@ -473,7 +480,17 @@ static void drawTransparent(const Light &L) {
         }
     }
     fx(9, true);
-    for (const Bolt &b : G.bolts)
+    for (const Bolt &b : G.bolts) {
+        if (b.bullet) {
+            glLineWidth(1.6f);
+            glBegin(GL_LINES);
+            glColor4f(1, .85f, .5f, 0);
+            glVertex3f(b.a.x, b.a.y, b.a.z);
+            glColor4f(1, .88f, .6f, clampf(b.t * 11, 0, .8f));
+            glVertex3f(b.b.x, b.b.y, b.b.z);
+            glEnd();
+            continue;
+        }
         for (int pass = 0; pass < 3; pass++) {
             glLineWidth(pass == 0 ? 7.f : 2.f);
             if (pass)
@@ -488,6 +505,7 @@ static void drawTransparent(const Light &L) {
             }
             glEnd();
         }
+    }
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     fx(1, false);
     if (G.rain > .03f) {
@@ -567,6 +585,7 @@ static void passSolids(const View &v, bool shadow) {
 static void passGlows(const Light &L) {
     useTex(0);
     drawSigns(view, L.night);
+    drawGunShopSigns(view, L.night);
     drawTransparent(L);
 }
 static void queueLights(const Light &L) {
@@ -768,6 +787,16 @@ static void keyDown(unsigned char k, int, int) {
         if (k == 27) saveAndQuit();
         return;
     }
+    if (k == 27 && G.shop >= 0) {
+        G.shop = -1;
+        return;
+    }
+    if (G.mode == M_PLAY && k >= '1' && k < '0' + (G.shop >= 0 ? G_KINDS : G_KINDS + 1)) {
+        if (G.shop >= 0)
+            buyGun(k - '0');
+        else
+            pickGun(k - '1');
+    }
     if (k == 27 || k == 'p') {
         if (bigMap)
             bigMap = false;
@@ -838,6 +867,8 @@ static void specUp(int k, int, int) {
 }
 static void mouseBtn(int b, int s, int, int) {
     if (b == GLUT_LEFT_BUTTON) mouseFire = s == GLUT_DOWN && G.mode == M_PLAY;
+    if (b == GLUT_RIGHT_BUTTON) mouseAim = s == GLUT_DOWN && G.mode == M_PLAY;
+    if ((b == 3 || b == 4) && s == GLUT_DOWN && G.mode == M_PLAY && G.shop < 0) nextGun(b == 3 ? -1 : 1);
 }
 static void mouseMove(int x, int y) {
     if (!captured()) return;
@@ -846,8 +877,9 @@ static void mouseMove(int x, int y) {
     if (skipWarp > 0)
         skipWarp--;
     else {
-        G.camYaw -= dx * .0026f;
-        G.camPitch += dy * .0022f;
+        float slow = fov < 30 ? .3f : fov < 52 ? .65f : 1;  // finer while aiming
+        G.camYaw -= dx * .0026f * slow;
+        G.camPitch += dy * .0022f * slow;
         lookIdle = 0;
     }
     glutWarpPointer(winW / 2, winH / 2);
@@ -861,6 +893,8 @@ static Input readInput() {
     in.use = keys['e'];
     in.zap = keys['f'] || mouseFire;
     in.horn = keys['h'];
+    in.aim = mouseAim || keys['c'];
+    in.reload = keys['x'];
     return in;
 }
 static void step(float dt) {
@@ -1054,6 +1088,52 @@ int main(int argc, char **argv) {
             if (s == "heat") G.heat = std::max(G.heat, 3.f);
             if (s == "run") keys['w'] = true, shiftHeld = true, keys[' '] = pick == 2 && i > secs * 60 - 18;
             if (s == "aim") keys['w'] = pick < 2, keys['d'] = pick == 1, keys['f'] = i % 20 == 0;
+            if (s == "range") {  // shoots at a person and a car, --turn 1 at the car only
+                static float was = 0;
+                int g = (int)pick;
+                Ped &t = G.peds[0];
+                Car &c = G.cars[0];
+                if (!i) {
+                    V3 f = fwdOf(G.camYaw), r = rightOf(G.camYaw);
+                    G.camPitch = .02f;
+                    for (Ped &q : G.peds) q.active = false;
+                    t.active = turn < 1;
+                    t.x = G.pl.x + f.x * 9 + r.x * .55f;
+                    t.z = G.pl.z + f.z * 9 + r.z * .55f;
+                    t.state = PED_WAIT;
+                    t.timer = 99;
+                    c.active = true;
+                    c.ai = AI_PARKED;
+                    c.x = G.pl.x + f.x * 14 + r.x * .55f;
+                    c.z = G.pl.z + f.z * 14 + r.z * .55f;
+                    c.vx = c.vz = 0;
+                    c.health = was = 100;
+                    G.pl.own[g] = true;
+                    G.pl.mag[g] = GUNS[g].mag;
+                    G.pl.ammo[g] = GUNS[g].box;
+                    G.pl.gun = g;
+                    G.time = 14;
+                }
+                keys['f'] = i % 20 < 10;
+                keys['c'] = true;
+                if (t.health + c.health != was)
+                    std::printf("%.2fs person %.0f car %.0f, %d + %d rounds, heat %.1f\n", i / 60.f, t.health, c.health, G.pl.mag[g], G.pl.ammo[g], G.heat);
+                was = t.health + c.health;
+            }
+            if (s == "gun" || s == "shop") {  // --car N: which gun
+                for (int k = 1; k < G_KINDS; k++) G.pl.own[k] = true, G.pl.mag[k] = 99;
+                G.pl.gun = pick;
+                G.time = std::max(G.time, 14.f);
+                keys['f'] = s == "gun" && i > secs * 60 - 40 && i % 12 < 6;
+                keys['c'] = s == "gun" && turn > 1;
+                if (s == "shop" && !i) {
+                    const GunShop &g = gunShops[(size_t)pick % gunShops.size()];
+                    G.pl.x = g.table.x + fwdOf(g.yaw).x * 2.6f;
+                    G.pl.z = g.table.z + fwdOf(g.yaw).z * 2.6f;
+                    G.pl.yaw = G.camYaw = g.yaw + PI + turn;
+                }
+                if (s == "shop" && i == (int)(secs * 60) - 2 && G.pl.gun == 5) G.shop = 0;
+            }
             if (s == "hit" && i == (int)(secs * 60) - pick) {  // --car N frames ago a car ran the player over
                 Car *c = 0;
                 for (Car &k : G.cars)
@@ -1136,6 +1216,15 @@ int main(int argc, char **argv) {
             view.fwd = norm(V3(p.x, d < 2 ? 1.55f : 1.0f, p.z) - view.eye);
             view.right = norm(cross(view.fwd, V3(0, 1, 0)));
             view.up = cross(view.right, view.fwd);
+        }
+        if (s == "gun" && turn > 2) {
+            float a = G.pl.yaw + turn;
+            hudOff = true;
+            view.eye = V3(G.pl.x + std::sin(a) * 1.7f, 1.7f, G.pl.z + std::cos(a) * 1.7f);
+            view.fwd = norm(V3(G.pl.x, 1.35f, G.pl.z) - view.eye);
+            view.right = norm(cross(view.fwd, V3(0, 1, 0)));
+            view.up = cross(view.right, view.fwd);
+            quiet = true;
         }
         for (int k = 0; k < 5; k++) renderWorld();
         int t0 = glutGet(GLUT_ELAPSED_TIME);

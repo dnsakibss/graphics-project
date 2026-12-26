@@ -1,11 +1,13 @@
 // Game rules: vehicles, traffic, pedestrians, the patrol, the player and missions.
 #pragma once
+#include "guns.h"
 #include "people.h"
 #include "world.h"
 
 struct Input {
     float fwd = 0, side = 0;
-    bool sprint = false, hand = false, jump = false, use = false, zap = false, horn = false;
+    bool sprint = false, hand = false, jump = false, use = false, zap = false, horn = false,
+         aim = false, reload = false;
 };
 
 enum Ai { AI_PARKED, AI_TRAFFIC, AI_PATROL, AI_PLAYER, AI_VAN };
@@ -39,6 +41,7 @@ struct Ped {
     float x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, yaw = 0, phase = 0, stride = 0, timer = 0, pace = 1.4f, fall = 0;
     int bx = 0, bz = 0, c = 0, nbx = 0, nbz = 0, nc = 0;
     Gait gait;
+    float health = 100;
 };
 struct Particle {
     V3 p, v;
@@ -53,6 +56,7 @@ struct Skid {
 struct Bolt {
     V3 a, b;
     float t;
+    bool bullet;  // a short streak, not a spark
 };
 
 struct Player {
@@ -63,6 +67,9 @@ struct Player {
     Gait gait;
     float vx = 0, vz = 0, downFor = 0;  // downFor: seconds left on the ground
     int cash = 120;
+    int gun = G_STUNNER, mag[G_KINDS] = {}, ammo[G_KINDS] = {};
+    bool own[G_KINDS] = {true};
+    float gunWait = 0, reload = 0, firedAgo = 99;
 };
 enum Mode { M_TITLE, M_PLAY, M_PAUSE, M_CAUGHT, M_DOWN };
 struct Objective {
@@ -90,6 +97,10 @@ struct Game {
     Objective goal;
     int gigPay = 0;
     float camYaw = PI, camPitch = .16f;  // set by the camera, used for aiming and walking
+    V3 eye, ahead;                       // the camera: shots go where the cross points
+    float kick = 0;                      // recoil the camera still has to show
+    bool aiming = false;
+    int shop = -1;                       // the gun shop whose list is open
 };
 extern Game G;
 
@@ -103,4 +114,6 @@ std::vector<V3> routeTo(V3 from, V3 to);
 extern int botResets;
 Input botInput();  // --bot: plays the missions by itself, used for testing
 int missionCount();
+void pickGun(int kind), nextGun(int by);
+void buyGun(int kind);  // or a box of ammo if the player has it
 void showCars();   // test scene: every vehicle in a row

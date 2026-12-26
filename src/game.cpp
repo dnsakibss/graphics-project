@@ -706,6 +706,7 @@ static void pedNext(Ped &p) {
 }
 static void freshGait(Ped &p) {
     p.gait = Gait();
+    p.health = 100;
     p.gait.cycle = p.phase / 6.1f;
     p.gait.clock = p.phase * 7;
     if (p.phase > 5.2f) p.gait.act = ACT_PHONE;
@@ -822,7 +823,9 @@ static void updatePeds(float dt) {
             p.z = m.z;
             p.y = 0;
             p.timer -= dt;
-            if (p.timer <= 0) {
+            if (p.health <= 0) {  // stays down until nobody is near
+                if (p.timer <= 0 && dist2d(p.x, p.z, pl.x, pl.z) > 30) p.active = false;
+            } else if (p.timer <= 0) {
                 p.yaw = faced = riseGait(p.gait, V3(p.x, .13f, p.z));
                 p.state = PED_FLEE;
                 p.timer = 7;
@@ -1255,6 +1258,7 @@ static void save() {
     FILE *f = std::fopen(saveFile().c_str(), "w");
     if (f) {
         std::fprintf(f, "%d %d\n", G.mission, G.pl.cash);
+        for (int k = 1; k < G_KINDS; k++) std::fprintf(f, "%d %d %d\n", (int)G.pl.own[k], G.pl.mag[k], G.pl.ammo[k]);
         std::fclose(f);
     }
 }
@@ -1609,6 +1613,275 @@ static void zap() {
         puff(e, V3(rng.range(-3, 3), rng.range(-1, 4), rng.range(-3, 3)), .3f, .12f, .1f, V3(.4f, .95f, 1), true);
     scare(p.x, p.z, 22);
 }
+// ---------- guns ----------
+void pickGun(int kind) {
+    Player &p = G.pl;
+    if (kind < 0 || kind >= G_KINDS || kind == p.gun) return;
+    if (!p.own[kind]) {
+        notify(std::string("You don't have the ") + GUNS[kind].name + ". " + (cityOn ? "Jonaki Arms" : "Saltwind Arms") + " sells it.");
+        return;
+    }
+    p.gun = kind;
+    p.reload = 0;
+    p.gunWait = std::max(p.gunWait, .25f);
+    soundPlay(S_CLICK, .7f);
+    notify(GUNS[kind].name);
+}
+void nextGun(int by) {
+    int k = G.pl.gun;
+    for (int i = 0; i < G_KINDS; i++) {
+        k = (k + by + G_KINDS) % G_KINDS;
+        if (G.pl.own[k]) break;
+    }
+    pickGun(k);
+}
+void buyGun(int k) {
+    Player &p = G.pl;
+    if (k < 1 || k >= G_KINDS) return;
+    const Gun &g = GUNS[k];
+    int price = p.own[k] ? g.boxPrice : g.price;
+    if (p.cash < price) {
+        notify("Not enough money. A job from the depot pays well.");
+        soundPlay(S_CLICK);
+        return;
+    }
+    if (p.own[k] && p.ammo[k] >= g.box * 10) {
+        notify("You can't carry more of that");
+        return;
+    }
+    p.cash -= price;
+    if (p.own[k])
+        p.ammo[k] += g.box;
+    else {
+        p.own[k] = true;
+        p.mag[k] = g.mag;
+        p.ammo[k] = g.box;
+        p.gun = k;
+        p.reload = 0;
+    }
+    soundPlay(S_CASH, .8f);
+    soundPlay(S_RELOAD, .7f);
+    save();
+}
+static bool visitShop(bool use) {  // true when the key was meant for the shop
+    Player &p = G.pl;
+    int near = p.car < 0 ? gunShopNear(p.x, p.z) : -1;
+    if (G.shop >= 0) {
+        if (near < 0 || use || G.heat > 0) G.shop = -1;
+        return use;
+    }
+    if (near < 0) return false;
+    if (G.heat > 0) {
+        G.prompt = "Lose the patrol before you shop here";
+        return false;
+    }
+    G.prompt = "E    see the guns";
+    if (use) {
+        G.shop = near;
+        soundPlay(S_UI);
+    }
+    return use;
+}
+// Where a straight line first meets a car: distance along it, or a negative number.
+static float hitCar(const Car &c, V3 o, V3 d) {
+    V3 f = fwdOf(c.yaw), r = rightOf(c.yaw), q = o - V3(c.x, c.y, c.z);
+    const CarSpec &s = SPEC[c.type];
+    float at[3] = {q.x * r.x + q.z * r.z, q.y, q.x * f.x + q.z * f.z}, go[3] = {d.x * r.x + d.z * r.z, d.y, d.x * f.x + d.z * f.z};
+    float best = -1;
+    for (int part = 0; part < 2; part++) {  // the body, then the cabin
+        float lo[3] = {-s.halfW, .25f, -s.halfL * (part ? .6f : 1)}, hi[3] = {s.halfW, s.height * (part ? 1 : .62f), s.halfL * (part ? .5f : 1)};
+        float t0 = 0, t1 = 1e9f;
+        for (int k = 0; k < 3; k++) {
+            if (std::fabs(go[k]) < 1e-5f) {
+                if (at[k] < lo[k] || at[k] > hi[k]) t1 = -1;
+                continue;
+            }
+            float a = (lo[k] - at[k]) / go[k], b = (hi[k] - at[k]) / go[k];
+            t0 = std::max(t0, std::min(a, b));
+            t1 = std::min(t1, std::max(a, b));
+        }
+        if (t0 <= t1 && (best < 0 || t0 < best)) best = t0;
+    }
+    return best;
+}
+static float sqr(float x) { return x * x; }
+static float hitPed(const Ped &p, V3 o, V3 d, bool &head) {
+    float dx = p.x - o.x, dz = p.z - o.z, flat = d.x * d.x + d.z * d.z;
+    if (p.state == PED_DOWN || flat < 1e-6f) return -1;
+    float t = (dx * d.x + dz * d.z) / flat, y = o.y + d.y * t - p.y, off = std::sqrt(sqr(o.x + d.x * t - p.x) + sqr(o.z + d.z * t - p.z));
+    head = y > 1.52f;
+    return t > 0 && y > .1f && y < 1.86f && off < (head ? .17f : .30f) ? t : -1;
+}
+static void hitPerson(Ped &c, const Gun &g, V3 dir, bool head) {
+    c.health -= g.damage * (head ? 3 : 1);
+    addHeat(c.health <= 0 ? .8f : .35f);
+    if (c.health <= 0 || g.damage > 60) {
+        float push = clampf(g.damage * g.pellets * .035f, 1.2f, 4);
+        knock(c, dir.x * push, dir.z * push, .8f);
+        if (c.health <= 0) c.timer = 40;
+    } else {
+        c.gait.land = .7f;  // flinches, then runs
+        c.gait.act = ACT_FREE;
+        c.state = PED_FLEE;
+        c.timer = 9;
+        c.yaw = std::atan2(dir.x, dir.z);
+    }
+}
+static void fire() {
+    Player &p = G.pl;
+    const Gun &g = GUNS[p.gun];
+    bool drive = p.car >= 0;
+    V3 body(p.x, p.y + (drive ? SPEC[G.cars[p.car].type].height * .72f : 1.45f), p.z), eye = G.eye, dir = G.ahead;
+    if (len(dir) < .5f) {  // no camera while testing
+        eye = body;
+        dir = fwdOf(G.camYaw);
+    }
+    float skip = std::max(0.f, dot(body - eye, dir)) + (drive ? 1.2f : .5f);  // nothing between the camera and the player counts
+    V3 side = norm(cross(dir, V3(0, 1, 0))), up = cross(side, dir), from = body + dir * (drive ? 1.4f : .35f + g.muzzle) + side * (drive ? .9f : .10f);
+    float moving = drive ? .02f : len(V3(p.vx, 0, p.vz)) * .004f, wide = g.spread * (G.aiming ? .45f : 1) + moving + (p.gun == G_MARKSMAN && !G.aiming ? .04f : 0);
+    float hurtCar[2] = {-1, 0};
+    for (int shot = 0; shot < g.pellets; shot++) {
+        float a = rng.f() * 2 * PI, s = std::sqrt(rng.f()) * wide;
+        V3 d = norm(dir + side * (std::cos(a) * s) + up * (std::sin(a) * s)), o = eye + d * skip;
+        float t = g.range;
+        int car = -1, ped = -1;
+        bool head = false, wall = false;
+        for (size_t i = 0; i < G.cars.size(); i++) {
+            const Car &c = G.cars[i];
+            if (!c.active || (int)i == p.car || sqr(c.x - o.x) + sqr(c.z - o.z) > sqr(t + 8)) continue;
+            float h = hitCar(c, o, d);
+            if (h >= 0 && h < t) {
+                t = h;
+                car = (int)i;
+            }
+        }
+        for (size_t i = 0; i < G.peds.size(); i++) {
+            bool top = false;
+            float h = G.peds[i].active ? hitPed(G.peds[i], o, d, top) : -1;
+            if (h >= 0 && h < t) {
+                t = h;
+                ped = (int)i;
+                car = -1;
+                head = top;
+            }
+        }
+        for (float q = 0; q < t; q += .35f) {
+            V3 at = o + d * q;
+            if (at.y > 90) break;
+            if (at.y < groundH(at.x, at.z, at.y + .5f) + .1f || insideBuilding(at.x, at.y, at.z)) {
+                t = q;
+                car = ped = -1;
+                wall = true;
+                break;
+            }
+        }
+        V3 e = o + d * t;
+        if (car >= 0) {
+            Car &c = G.cars[car];
+            c.health -= g.damage * .30f;
+            sparks(e, 5);
+            if (c.ai == AI_VAN) c.stall = std::max(c.stall, 5.f);
+            if (hurtCar[0] < 0) hurtCar[0] = (float)car;
+            if (c.ai == AI_PARKED && c.health < 35) c.health = std::max(c.health, 5.f);
+        } else if (ped >= 0) {
+            hitPerson(G.peds[ped], g, d, head);
+            for (int i = 0; i < 4; i++) puff(e, V3(rng.range(-1, 1), rng.range(0, 1.4f), rng.range(-1, 1)), .35f, .07f, .5f, V3(.55f, .50f, .46f));
+        } else if (wall) {
+            for (int i = 0; i < 4; i++)
+                puff(e, V3(rng.range(-.8f, .8f), rng.range(.2f, 1.6f), rng.range(-.8f, .8f)) - d * 1.2f, .6f, .08f, .9f, V3(.62f, .59f, .54f));
+            if (shot < 3) sparks(e, 2);
+        }
+        if (shot % 2 == 0) {
+            Bolt b = {from, e, .07f, true};
+            G.bolts.push_back(b);
+        }
+    }
+    if (hurtCar[0] >= 0) {
+        const Car &c = G.cars[(int)hurtCar[0]];
+        if (c.ai == AI_PATROL)
+            addHeat(.5f);
+        else if (c.occupied && c.ai != AI_VAN)
+            addHeat(.25f);
+    }
+    puff(from, dir * 1.5f, .06f, g.pellets > 1 ? .55f : .34f, 1, V3(1, .78f, .38f), true);
+    puff(from, dir * 1.2f + V3(0, .5f, 0), .5f, .08f, .8f, V3(.6f, .6f, .6f));
+    soundPlay(g.sound);
+    G.kick += g.kick;
+    bool heard = false;
+    for (const Ped &c : G.peds) heard = heard || (c.active && c.state != PED_DOWN && dist2d(c.x, c.z, p.x, p.z) < 30);
+    if (heard) addHeat(.06f);
+    scare(p.x, p.z, 45);
+    p.firedAgo = 0;
+}
+static void useGun(const Input &in, float dt) {
+    Player &p = G.pl;
+    p.gunWait -= dt;
+    p.firedAgo += dt;
+    bool drive = p.car >= 0, press = in.zap && !prevIn.zap;
+    G.aiming = in.aim && !drive && p.reload <= 0;
+    if (G.aiming) p.aim = std::max(p.aim, .2f);
+    if (p.gun == G_STUNNER) {
+        if (press) zap();
+        return;
+    }
+    const Gun &g = GUNS[p.gun];
+    if (p.reload > 0) {
+        p.reload -= dt;
+        if (p.reload <= 0) {
+            int n = std::min(g.mag - p.mag[p.gun], p.ammo[p.gun]);
+            p.mag[p.gun] += n;
+            p.ammo[p.gun] -= n;
+        }
+        return;
+    }
+    bool wants = in.reload && !prevIn.reload && p.mag[p.gun] < g.mag;
+    if ((wants || (press && !p.mag[p.gun])) && p.ammo[p.gun] > 0) {
+        p.reload = g.reload;
+        soundPlay(S_RELOAD);
+        return;
+    }
+    if (press && !p.mag[p.gun]) {
+        soundPlay(S_CLICK);
+        notify("Out of ammo. The gun shop sells more.");
+    }
+    if (!(g.automatic ? in.zap : press) || p.gunWait > 0 || !p.mag[p.gun]) return;
+    if (drive && !g.small) {
+        notify("Too long to use in a car. Try the pistol or the Sparrow.");
+        return;
+    }
+    if (!drive) {
+        p.aim = 1.3f;
+        if (p.gait.aim < .8f && havePeople()) {  // the gun comes up first
+            if (std::fabs(wrapPi(G.camYaw - p.yaw)) > .5f || p.gait.aim < .35f) return;
+        }
+    }
+    p.mag[p.gun]--;
+    p.gunWait = g.gap;
+    fire();
+}
+// Patrol cars shoot back, but only at somebody who fires a gun and is badly wanted.
+static void returnFire(float dt) {
+    static float wait = 0;
+    wait -= dt;
+    Player &p = G.pl;
+    if (G.heat < 2.5f || p.firedAgo > 15 || wait > 0) return;
+    for (const Car &c : G.cars) {
+        float d = dist2d(c.x, c.z, p.x, p.z);
+        if (!c.active || c.ai != AI_PATROL || c.health <= 0 || c.stall > 0 || d > 40 || sightBlocked(c.x, c.z, p.x, p.z)) continue;
+        wait = rng.range(.7f, 1.5f);
+        V3 a(c.x, c.y + 1.3f, c.z), b(p.x + rng.range(-.8f, .8f), p.y + rng.range(.6f, 1.7f), p.z + rng.range(-.8f, .8f));
+        Bolt q = {a + norm(b - a) * 1.6f, b, .08f, true};
+        G.bolts.push_back(q);
+        sfxAt(S_SHOT, c.x, c.z, .8f);
+        if (rng.f() < clampf(.75f - d * .012f, .2f, .7f)) {
+            if (p.car >= 0)
+                G.cars[p.car].health -= 3;
+            else
+                hurt(7);
+        }
+        return;
+    }
+}
 static void respawn(V3 at, const char *why) {
     Player &p = G.pl;
     if (p.car >= 0) leaveCar();
@@ -1653,7 +1926,8 @@ static void animatePlayer(float run, float faced, bool stand, float dt) {
     g.aim += ((p.aim > 0 ? 1.f : 0.f) - g.aim) * std::min(1.f, 16 * dt);
     if (g.aim < .01f) g.aim = 0;
     if (g.air < .01f) g.air = 0;
-    g.pitch = -G.camPitch + .10f;
+    g.pitch = -G.camPitch + (p.gun ? .02f : .10f);
+    g.hold = p.gun && !GUNS[p.gun].small;
     float look = run < .5f && p.aim <= 0 ? clampf(wrapPi(G.camYaw - p.yaw), -1.1f, 1.1f) : 0;
     if (std::fabs(wrapPi(G.camYaw - p.yaw)) > 2.2f) look = 0;
     g.look += (look - g.look) * std::min(1.f, 4 * dt);
@@ -1671,7 +1945,8 @@ static void updatePlayer(const Input &in, float dt) {
         return;
     }
     bool use = in.use && !prevIn.use;
-    if (in.zap && !prevIn.zap) zap();
+    if (visitShop(use)) use = false;
+    useGun(in, dt);
     if (p.car >= 0) {
         Car &c = G.cars[p.car];
         c.throttle = in.fwd;
@@ -1739,7 +2014,7 @@ static void updatePlayer(const Input &in, float dt) {
     bool stand = p.y <= groundH(p.x, p.z, p.y) + .05f;
     if (m > .1f && p.gait.up < .25f) {
         mv = mv * (1 / m);
-        sp = in.sprint && p.aim <= 0 ? 7.2f : p.aim > 0 ? 2.2f : 3.4f;
+        sp = in.sprint && p.aim <= 0 && p.reload <= 0 ? 7.2f : p.aim > 0 ? 2.2f : 3.4f;
     } else
         mv = V3();
     if (havePeople()) {  // weight: it takes time to start, to stop and to change direction
@@ -1861,7 +2136,7 @@ void newGame() {
     writeMissions();
     G = Game();
     prevIn = Input();
-    G.pl.look = {V3(.72f, .50f, .36f), V3(.10f, .50f, .54f), V3(.20f, .21f, .27f), V3(.14f, .09f, .10f), true};
+    G.pl.look = {V3(.72f, .50f, .36f), V3(.10f, .50f, .54f), V3(.20f, .21f, .27f), V3(.14f, .09f, .10f), true, 0};
     for (Spot &s : spots) s.car = -1;
     for (Prop &l : lamps) l.fall = 0;
     FILE *f = std::fopen(saveFile().c_str(), "r");
@@ -1871,8 +2146,15 @@ void newGame() {
             G.mission = (int)clampf((float)m, 0, 5);
             G.pl.cash = std::max(0, c);
         }
+        int own, mag, ammo;
+        for (int k = 1; k < G_KINDS && std::fscanf(f, "%d %d %d", &own, &mag, &ammo) == 3; k++) {
+            G.pl.own[k] = own == 1;
+            G.pl.mag[k] = (int)clampf((float)mag, 0, (float)GUNS[k].mag);
+            G.pl.ammo[k] = (int)clampf((float)ammo, 0, 999);
+        }
         std::fclose(f);
     }
+    placeGunShops();
     if (cityOn) {
         int d = nearWay(DEPOT.x, DEPOT.z, 0, 0);
         Way w = wayOf(d);
@@ -1892,7 +2174,12 @@ void startPlay() {
     G.modeTime = 0;
     notify("Follow the amber beacon to the depot door");
 }
-void updateGame(const Input &in, float dt) {
+void updateGame(const Input &pressed, float dt) {
+    Input in = pressed;
+    if (G.shop >= 0) {  // busy at the counter
+        in = Input();
+        in.use = pressed.use;
+    }
     G.time += dt;
     G.modeTime += dt;
     G.clock = std::fmod(G.clock + dt * 24 / 720, 24.f);
@@ -1931,6 +2218,7 @@ void updateGame(const Input &in, float dt) {
     if (G.mode == M_PLAY) {
         updateMission(dt);
         updateHeat(dt);
+        returnFire(dt);
         if (G.pl.health <= 0) {
             G.mode = M_DOWN;
             knockPlayer(G.pl.vx, G.pl.vz, .5f, 9);
