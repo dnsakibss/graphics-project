@@ -1,0 +1,92 @@
+// Game rules: vehicles, traffic, pedestrians, the patrol, the player and missions.
+#pragma once
+#include "world.h"
+
+struct Input {
+    float fwd = 0, side = 0;
+    bool sprint = false, hand = false, jump = false, use = false, zap = false, horn = false;
+};
+
+enum Ai { AI_PARKED, AI_TRAFFIC, AI_PATROL, AI_PLAYER, AI_VAN };
+struct Car {
+    bool active = false;
+    int type = 0;
+    Ai ai = AI_PARKED;
+    V3 paint;
+    Look driver;
+    float x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, yaw = 0, spin = 0, pitch = 0, roll = 0;
+    float throttle = 0, steer = 0, steerNow = 0, wheel = 0, health = 100, stall = 0;
+    bool hand = false, brakeLight = false, braking = false, keep = false;
+    int ni = 0, nj = 0, d = 0, nd = -1;
+    float stuck = 0, reverse = 0, blocked = 0, honk = 0, wait = 0, cruise = 12;
+    int jams = 0;
+    bool occupied = false;
+    float speed() const { return std::sqrt(vx * vx + vz * vz); }
+    float fwdSpeed() const { return vx * std::sin(yaw) + vz * std::cos(yaw); }
+};
+enum PedState { PED_WALK, PED_FLEE, PED_DOWN, PED_WAIT };
+struct Ped {
+    bool active = false;
+    PedState state = PED_WALK;
+    Look look;
+    float x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, yaw = 0, phase = 0, stride = 0, timer = 0, pace = 1.4f, fall = 0;
+    int bx = 0, bz = 0, c = 0, nbx = 0, nbz = 0, nc = 0;
+};
+struct Particle {
+    V3 p, v;
+    float life, max, size, grow;
+    V3 color;
+    bool add;
+};
+struct Skid {
+    V3 a, b, c, d;
+    float t;
+};
+struct Bolt {
+    V3 a, b;
+    float t;
+};
+
+struct Player {
+    float x = 276, y = 0, z = 329.6f, vy = 0, yaw = PI, phase = 0, stride = 0, health = 100, energy = 100, aim = 0,
+          hurtAgo = 99;
+    int car = -1;
+    Look look;
+    int cash = 120;
+};
+enum Mode { M_TITLE, M_PLAY, M_PAUSE, M_CAUGHT, M_DOWN };
+struct Objective {
+    bool on = false;
+    V3 pos;
+    std::string text;
+    int targetCar = -1;
+};
+
+struct Game {
+    Mode mode = M_TITLE;
+    float modeTime = 0, clock = 17.2f, time = 0, rain = 0, rainGoal = 0, shake = 0;
+    Player pl;
+    std::vector<Car> cars;
+    std::vector<Ped> peds;
+    std::vector<Particle> parts;
+    std::vector<Skid> skids;
+    std::vector<Bolt> bolts;
+    float heat = 0, evade = 0, capture = 0;
+    bool seen = false;
+    int mission = 0, step = -1, missionCar = -1;
+    float missionTimer = -1, banner = 0, sayTime = 0, noteTime = 0;
+    bool bannerGood = true;
+    std::string bannerTitle, bannerSub, sayWho, sayText, note, prompt;
+    Objective goal;
+    int gigPay = 0;
+    float camYaw = PI, camPitch = .16f;  // set by the camera, used for aiming and walking
+};
+extern Game G;
+
+void newGame();
+void startPlay();
+void updateGame(const Input &in, float dt);
+void missionName(int i, std::string &name);
+std::vector<V3> routeTo(V3 from, V3 to);
+Input botInput();  // --bot: plays the missions by itself, used for testing
+int missionCount();

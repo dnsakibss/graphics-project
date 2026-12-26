@@ -1,0 +1,371 @@
+// Everything drawn flat on the screen: map, meters, messages, title and pause screens.
+#include "hud.h"
+static const V3 AMBER(1, .72f, .25f), TEAL(.30f, .85f, .82f), CREAM(.98f, .95f, .88f), CORAL(1, .42f, .32f);
+static float textW(const char *s, float size) {
+    float w = 0;
+    for (; *s; s++) w += glutStrokeWidth(GLUT_STROKE_ROMAN, *s);
+    return w * size / 119.05f;
+}
+static void text(float x, float y, float size, const char *s, V3 c, float a = 1, int align = 0,
+                 float weight = .11f) {  // align -1 right, 0 left, 1 centre
+    float k = size / 119.05f, w = textW(s, size);
+    if (align == 1) x -= w / 2;
+    if (align == -1) x -= w;
+    if (size > 28) {  // thick lettering: many thin strokes give rounded corners
+        float rad = size * weight * .5f;
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < 24; i++) {
+                float t = i * 2 * PI / 12, q = (rad + (pass ? 0 : 1.6f)) * (i < 12 ? 1 : .5f);
+                glPushMatrix();
+                glTranslatef(x + std::cos(t) * q, y + std::sin(t) * q, 0);
+                glScalef(k, k, 1);
+                glLineWidth(std::max(1.5f, size * .035f));
+                if (pass)
+                    glColor4f(c.x, c.y, c.z, a);
+                else
+                    glColor4f(.03f, .05f, .07f, a * .35f);
+                for (const char *p = s; *p; p++) glutStrokeCharacter(GLUT_STROKE_ROMAN, *p);
+                glPopMatrix();
+            }
+        return;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        glPushMatrix();
+        glTranslatef(x, y, 0);
+        glScalef(k, k, 1);
+        glLineWidth(std::max(1.2f, size * weight + (pass ? 0 : 2.6f)));
+        if (pass)
+            glColor4f(c.x, c.y, c.z, a);
+        else
+            glColor4f(.03f, .05f, .07f, a * .65f);
+        for (const char *p = s; *p; p++) glutStrokeCharacter(GLUT_STROKE_ROMAN, *p);
+        glPopMatrix();
+    }
+}
+static void rect(float x, float y, float w, float h, V3 c, float a) {
+    glColor4f(c.x, c.y, c.z, a);
+    glBegin(GL_QUADS);
+    glVertex2f(x, y);
+    glVertex2f(x + w, y);
+    glVertex2f(x + w, y + h);
+    glVertex2f(x, y + h);
+    glEnd();
+}
+static void disc(float x, float y, float r, V3 c, float a, int n = 40) {
+    glColor4f(c.x, c.y, c.z, a);
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(x, y);
+    for (int i = 0; i <= n; i++) glVertex2f(x + std::cos(i * 2 * PI / n) * r, y + std::sin(i * 2 * PI / n) * r);
+    glEnd();
+}
+static void arc(float x, float y, float r, float a0, float a1, float w, V3 c, float a) {
+    glLineWidth(w);
+    glColor4f(c.x, c.y, c.z, a);
+    glBegin(GL_LINE_STRIP);
+    for (int i = 0; i <= 48; i++) {
+        float t = mix(a0, a1, i / 48.f);
+        glVertex2f(x + std::cos(t) * r, y + std::sin(t) * r);
+    }
+    glEnd();
+}
+
+// Map coordinates: world x grows left on screen when looking along +z, hence the minus.
+static void mapQuad(float x0, float z0, float x1, float z1) {
+    glVertex2f(-x0, z0);
+    glVertex2f(-x1, z0);
+    glVertex2f(-x1, z1);
+    glVertex2f(-x0, z1);
+}
+static void mapWorld(float px) {
+    glColor3f(.66f, .62f, .50f);
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(-CITY / 2, CITY / 2);
+    for (int i = 0; i <= 90; i++) {
+        float a = i * 2 * PI / 90, r = 300;
+        while (r < 800 && !isWater(CITY / 2 + std::cos(a) * r, CITY / 2 + std::sin(a) * r)) r += 4;
+        glVertex2f(-(CITY / 2 + std::cos(a) * r), CITY / 2 + std::sin(a) * r);
+    }
+    glEnd();
+    glBegin(GL_QUADS);
+    glColor3f(.30f, .33f, .37f);
+    mapQuad(-9, -9, CITY + 9, CITY + 9);
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) {
+            Zone z = zoneOf(i, j);
+            V3 c = z == Z_PARK                    ? V3(.38f, .58f, .34f)
+                   : z == Z_HOME                  ? V3(.52f, .62f, .46f)
+                   : z == Z_WORKS                 ? V3(.55f, .52f, .50f)
+                   : z == Z_TOWER || z == Z_PLAZA ? V3(.54f, .57f, .63f)
+                                                  : V3(.60f, .56f, .52f);
+            col(c);
+            mapQuad(i * P + 8, j * P + 8, i * P + P - 8, j * P + P - 8);
+        }
+    for (const Box3 &b : solids)
+        if (b.big) {
+            col(V3(.74f, .72f, .70f), b.y1 > 30 ? 1.1f : .92f);
+            mapQuad(b.x0, b.z0, b.x1, b.z1);
+        }
+    glEnd();
+    std::vector<V3> r = routeTo(V3(G.pl.x, 0, G.pl.z), G.goal.pos);
+    glLineWidth(5);
+    col(AMBER);
+    glBegin(GL_LINE_STRIP);
+    for (size_t i = 0; i < r.size(); i++) glVertex2f(-r[i].x, r[i].z);
+    glEnd();
+    (void)px;
+}
+static void mapDots(float s) {
+    for (const Car &c : G.cars)
+        if (c.active && c.ai == AI_PATROL && c.health > 0 && G.heat > 0) {
+            bool f = std::fmod(G.time, .5f) < .25f;
+            disc(-c.x, c.z, 4.5f * s, f ? CORAL : TEAL, 1, 12);
+        }
+    disc(-GARAGE.x, GARAGE.z, 5 * s, TEAL, 1, 4);
+    disc(-CLINIC.x, CLINIC.z, 4 * s, V3(.6f, 1, .7f), 1, 4);
+    if (G.goal.on) {
+        disc(-G.goal.pos.x, G.goal.pos.z, 6.5f * s, V3(.1f, .1f, .1f), .8f, 16);
+        disc(-G.goal.pos.x, G.goal.pos.z, 5 * s, AMBER, 1, 16);
+    }
+}
+static void arrow(float x, float y, float yaw, float s) {
+    glPushMatrix();
+    glTranslatef(x, y, 0);
+    glRotatef(deg(yaw), 0, 0, 1);
+    for (int k = 0; k < 2; k++) {
+        float e = k ? s : s * 1.35f;
+        if (k)
+            glColor3f(1, 1, 1);
+        else
+            glColor3f(.05f, .08f, .1f);
+        glBegin(GL_TRIANGLES);
+        glVertex2f(0, e * 1.3f);
+        glVertex2f(-e * .85f, -e * .9f);
+        glVertex2f(0, -e * .4f);
+        glVertex2f(0, e * 1.3f);
+        glVertex2f(0, -e * .4f);
+        glVertex2f(e * .85f, -e * .9f);
+        glEnd();
+    }
+    glPopMatrix();
+}
+static void miniMap(float cx, float cy, float R) {
+    disc(cx, cy, R + 5, V3(.05f, .08f, .10f), .75f, 60);
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glEnable(GL_STENCIL_TEST);
+    glStencilFunc(GL_ALWAYS, 1, 255);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    disc(cx, cy, R, V3(.16f, .42f, .50f), 1, 60);
+    glStencilFunc(GL_EQUAL, 1, 255);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    float k = R / (G.pl.car >= 0 ? 125.f : 85.f);
+    glPushMatrix();
+    glTranslatef(cx, cy, 0);
+    glScalef(k, k, 1);
+    glRotatef(-deg(G.camYaw), 0, 0, 1);
+    glTranslatef(G.pl.x, -G.pl.z, 0);
+    mapWorld(0);
+    mapDots(1.2f);
+    glPopMatrix();
+    glDisable(GL_STENCIL_TEST);
+    float dx = G.goal.pos.x - G.pl.x, dz = G.goal.pos.z - G.pl.z;
+    if (G.goal.on && std::sqrt(dx * dx + dz * dz) * k > R - 4) {
+        float a = std::atan2(dz, -dx) - G.camYaw;
+        disc(cx + std::cos(a) * R, cy + std::sin(a) * R, 8, V3(.05f, .06f, .08f), .9f, 16);
+        disc(cx + std::cos(a) * R, cy + std::sin(a) * R, 6, AMBER, 1, 16);
+    }
+    arrow(cx, cy, G.pl.yaw - G.camYaw, 8);
+    float a = PI / 2 - G.camYaw;
+    text(cx + std::cos(a) * (R - 2), cy + std::sin(a) * (R - 2) - 6, 13, "N", CREAM, 1, 1);
+}
+static void meter(float x, float y, float w, float v, V3 c) {
+    rect(x - 2, y - 2, w + 4, 11, V3(.04f, .06f, .08f), .6f);
+    rect(x, y, w, 7, c * .3f, .8f);
+    rect(x, y, w * clampf(v, 0, 1), 7, c, 1);
+}
+static void wrapText(float x, float y, float size, const std::string &s, float maxw, V3 c) {
+    std::vector<std::string> lines(1);
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t j = s.find(' ', i);
+        if (j == std::string::npos) j = s.size();
+        std::string w = s.substr(i, j - i), t = lines.back().empty() ? w : lines.back() + " " + w;
+        if (textW(t.c_str(), size) > maxw && !lines.back().empty())
+            lines.push_back(w);
+        else
+            lines.back() = t;
+        i = j + 1;
+    }
+    for (size_t k = 0; k < lines.size(); k++)
+        text(x, y + (lines.size() - 1 - k) * size * 1.55f, size, lines[k].c_str(), c, 1, 1);
+}
+static void controls(float x, float y, float s) {
+    static const char *K[][2] = {{"W A S D", "Walk or drive"},
+                                 {"Mouse", "Look around (arrow keys work too)"},
+                                 {"Shift", "Sprint"},
+                                 {"Space", "Jump, or handbrake in a car"},
+                                 {"E", "Enter or leave a car"},
+                                 {"Left click or F", "Fire the stunner"},
+                                 {"H", "Horn"},
+                                 {"M", "City map"},
+                                 {"T", "Skip ahead two hours"},
+                                 {"P or Esc", "Pause"}};
+    for (int i = 0; i < 10; i++) {
+        text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
+        text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
+    }
+}
+void drawHud(int w, int h, bool bigMap) {
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    gluOrtho2D(0, w, 0, h);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_LINE_SMOOTH);
+    float u = clampf(h / 720.f, .7f, 2.f), W = w / u, H = h / u;
+    glScalef(u, u, 1);
+    char b[128];
+    if (G.mode == M_TITLE) {
+        glBegin(GL_QUADS);
+        glColor4f(.03f, .08f, .11f, .88f);
+        glVertex2f(0, 0);
+        glVertex2f(0, H);
+        glColor4f(.03f, .08f, .11f, 0);
+        glVertex2f(W * .72f, H);
+        glVertex2f(W * .72f, 0);
+        glEnd();
+        text(70, H - 190, 78, "PORT", CREAM, 1, 0, .13f);
+        text(70, H - 290, 78, "CALDER", AMBER, 1, 0, .13f);
+        text(74, H - 330, 17, "An open city, a fast courier and a lot of bad parking", CREAM);
+        if (std::fmod(G.time, 1.4f) < 1) text(74, 150, 24, "Press Enter to start", TEAL);
+        std::string n;
+        if (G.mission > 0) {
+            missionName(G.mission, n);
+            std::snprintf(b, sizeof b, "Continues your save: %s, $%d", n.c_str(), G.pl.cash);
+            text(74, 112, 14, b, CREAM);
+        }
+        glDisable(GL_LINE_SMOOTH);
+        return;
+    }
+    if (bigMap) {
+        rect(0, 0, W, H, V3(.07f, .20f, .26f), .94f);
+        float k = (H - 80) / 800;
+        glPushMatrix();
+        glTranslatef(W / 2, H / 2, 0);
+        glScalef(k, k, 1);
+        glTranslatef(CITY / 2, -CITY / 2, 0);
+        mapWorld(0);
+        mapDots(1.8f);
+        arrow(-G.pl.x, G.pl.z, G.pl.yaw, 13);
+        glPopMatrix();
+        text(40, H - 70, 30, "PORT CALDER", CREAM);
+        disc(50, H - 110, 7, AMBER, 1);
+        text(68, H - 116, 14, "Current job", CREAM);
+        disc(50, H - 138, 7, TEAL, 1, 4);
+        text(68, H - 144, 14, "Respray garage", CREAM);
+        disc(50, H - 166, 7, V3(.6f, 1, .7f), 1, 4);
+        text(68, H - 172, 14, "Clinic", CREAM);
+        text(40, 40, 14, "M closes the map", CREAM);
+        glDisable(GL_LINE_SMOOTH);
+        return;
+    }
+    miniMap(124, 136, 96);
+    meter(28, 20, 92, G.pl.health / 100, V3(.42f, .85f, .48f));
+    meter(128, 20, 92, G.pl.energy / 100, TEAL);
+    std::snprintf(b, sizeof b, "$%d", G.pl.cash);
+    text(W - 28, H - 48, 26, b, V3(.62f, .95f, .62f), 1, -1);
+    int hh = (int)G.clock, mm = (int)((G.clock - hh) * 60);
+    std::snprintf(b, sizeof b, "%02d:%02d", hh, mm);
+    text(W - 28, H - 76, 16, b, CREAM, 1, -1);
+    if (G.heat > 0) {
+        int lv = (int)std::ceil(G.heat);
+        bool blink = !G.seen && std::fmod(G.time, .6f) < .3f;
+        for (int i = 0; i < 5; i++) {
+            float x = W - 40 - i * 26, y = H - 118;
+            V3 c = i < lv ? CORAL : V3(.2f, .22f, .25f);
+            glColor4f(c.x, c.y, c.z, i < lv ? (blink ? .35f : 1) : .55f);
+            glBegin(GL_QUADS);
+            glVertex2f(x - 10, y);
+            glVertex2f(x, y + 9);
+            glVertex2f(x, y + 18);
+            glVertex2f(x - 10, y + 9);
+            glVertex2f(x, y + 9);
+            glVertex2f(x + 10, y);
+            glVertex2f(x + 10, y + 9);
+            glVertex2f(x, y + 18);
+            glEnd();
+        }
+        text(W - 28, H - 142, 13, G.seen ? "Patrol has eyes on you" : "Out of sight, stay hidden", CREAM, 1, -1);
+    }
+    if (G.goal.on) {
+        float d = dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z);
+        text(28, H - 44, 17, G.goal.text.c_str(), CREAM);
+        std::snprintf(b, sizeof b, "%d m", (int)d);
+        text(28, H - 68, 14, b, AMBER);
+        if (G.missionTimer > 0) {
+            std::snprintf(b, sizeof b, "%d:%04.1f", (int)G.missionTimer / 60, std::fmod(G.missionTimer, 60.f));
+            text(W / 2, H - 52, 30, b, G.missionTimer < 10 ? CORAL : CREAM, 1, 1);
+        }
+    }
+    if (G.pl.car >= 0) {
+        const Car &c = G.cars[G.pl.car];
+        float x = W - 104, y = 96, v = c.speed() * 3.6f;
+        disc(x, y, 76, V3(.04f, .06f, .08f), .5f);
+        arc(x, y, 64, PI * 1.25f, -PI * .25f, 6, V3(.3f, .34f, .38f), .8f);
+        arc(x, y, 64, PI * 1.25f, PI * 1.25f - PI * 1.5f * clampf(v / 220, 0, 1), 6, AMBER, 1);
+        std::snprintf(b, sizeof b, "%d", (int)v);
+        text(x, y - 10, 34, b, CREAM, 1, 1);
+        text(x, y - 32, 12, "km/h", CREAM, 1, 1);
+        meter(x - 36, y - 54, 72, c.health / 100, c.health < 35 ? CORAL : V3(.85f, .87f, .88f));
+    } else {
+        float x = W / 2, y = H / 2;
+        glColor4f(1, 1, 1, .55f);
+        disc(x, y, 2.2f, CREAM, .8f, 10);
+        arc(x, y, 9, 0, 2 * PI, 1.5f, TEAL, .6f);
+    }
+    if (!G.prompt.empty()) {
+        float tw = textW(G.prompt.c_str(), 16);
+        rect(W / 2 - tw / 2 - 16, 168, tw + 32, 36, V3(.04f, .07f, .09f), .7f);
+        text(W / 2, 180, 16, G.prompt.c_str(), CREAM, 1, 1);
+    }
+    if (G.sayTime > 0) {
+        text(W / 2, 128, 14, G.sayWho.c_str(), AMBER, 1, 1);
+        wrapText(W / 2, 78, 17, G.sayText, std::min(620.f, W - 480), CREAM);
+    }
+    if (G.noteTime > 0 && G.banner <= 0) text(W / 2, H - 110, 18, G.note.c_str(), TEAL, clampf(G.noteTime, 0, 1), 1);
+    if (G.banner > 0) {
+        float a = clampf(G.banner, 0, 1);
+        rect(0, H * .60f, W, 104, V3(.03f, .07f, .10f), .72f * a);
+        rect(0, H * .60f + 104, W, 3, G.bannerGood ? AMBER : CORAL, a);
+        text(W / 2, H * .60f + 46, 36, G.bannerTitle.c_str(), G.bannerGood ? AMBER : CORAL, a, 1);
+        text(W / 2, H * .60f + 16, 16, G.bannerSub.c_str(), CREAM, a, 1);
+    }
+    if (G.capture > .05f && G.mode == M_PLAY) {
+        rect(W / 2 - 110, H * .5f + 38, 220, 10, V3(.04f, .06f, .08f), .7f);
+        rect(W / 2 - 110, H * .5f + 38, 220 * G.capture, 10, CORAL, 1);
+        text(W / 2, H * .5f + 58, 15, "Move, or you'll be caught", CREAM, 1, 1);
+    }
+    if (G.pl.hurtAgo < .6f) rect(0, 0, W, H, CORAL, .25f * (1 - G.pl.hurtAgo / .6f));
+    if (G.mode == M_CAUGHT || G.mode == M_DOWN) {
+        rect(0, 0, W, H, V3(.03f, .06f, .09f), clampf(G.modeTime / 3, 0, .92f));
+        text(W / 2, H / 2, 44, G.mode == M_CAUGHT ? "PULLED OVER" : "OUT COLD", CORAL, 1, 1);
+        text(W / 2, H / 2 - 40, 16, G.mode == M_CAUGHT ? "The Harbor Patrol wants a word" : "Someone called the clinic",
+             CREAM, 1, 1);
+    }
+    if (G.mode == M_PAUSE) {
+        rect(0, 0, W, H, V3(.03f, .08f, .11f), .82f);
+        text(W / 2, H - 130, 40, "PAUSED", AMBER, 1, 1);
+        controls(W / 2 - 60, H - 200, 16);
+        text(W / 2, 80, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
+    }
+    if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
+        rect(W - 474, H - 446, 458, 284, V3(.04f, .07f, .09f), .72f);
+        controls(W - 330, H - 190, 12.5f);
+    }
+    glDisable(GL_LINE_SMOOTH);
+}
