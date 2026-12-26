@@ -311,7 +311,9 @@ static void gunList(float W, float H) {
     }
     text(W / 2, top - 5 * row - 36, 14, "Press 1 to 5 to buy, E to leave", TEAL, 1, 1);
 }
+bool hudOff;
 void drawHud(int w, int h, bool bigMap) {
+    if (hudOff) return;
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     gluOrtho2D(0, w, 0, h);

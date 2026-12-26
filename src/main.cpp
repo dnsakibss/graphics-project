@@ -1127,6 +1127,7 @@ int main(int argc, char **argv) {
             quiet = true;
         }
         if (s.compare(0, 6, "people") == 0) {
+            hudOff = true;
             // everyone in a row, --car N looks at one, --turn A walks round
             G.cars.clear();
             G.peds.assign(peopleCount(), Ped());
@@ -1183,6 +1184,7 @@ int main(int argc, char **argv) {
         }
         if (s == "gun" && turn > 2) {
             float a = G.pl.yaw + turn;
+            hudOff = true;
             view.eye = V3(G.pl.x + std::sin(a) * 1.7f, 1.7f, G.pl.z + std::cos(a) * 1.7f);
             view.fwd = norm(V3(G.pl.x, 1.35f, G.pl.z) - view.eye);
             view.right = norm(cross(view.fwd, V3(0, 1, 0)));
@@ -1192,7 +1194,7 @@ int main(int argc, char **argv) {
         for (int k = 0; k < 5; k++) renderWorld();
         int t0 = glutGet(GLUT_ELAPSED_TIME);
         renderWorld();
-        if (!(s == "gun" && turn > 2) && s != "cars" && s.compare(0, 6, "people") != 0) drawHud(winW, winH, bigMap);
+        if (s != "cars") drawHud(winW, winH, bigMap);
         glFinish();
         std::printf("frame %d ms, gl error %d\n", glutGet(GLUT_ELAPSED_TIME) - t0, glGetError());
         savePpm(shot);
