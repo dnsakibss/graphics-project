@@ -14,7 +14,7 @@ static float gridX, gridZ, gridS = 20;
 static int gridW, gridH;
 static std::vector<std::vector<int>> grid;
 GLuint lampList, signalList;
-static GLuint groundPbr, groundList, backList, wallList[N][N], litList[N][N], detailList[N][N], rampList, worksList,
+static GLuint groundPbr, shorePbr, groundList, backList, wallList[N][N], litList[N][N], detailList[N][N], rampList, worksList,
     bladeList;
 static std::vector<Sign> signs[N][N];
 
@@ -623,9 +623,14 @@ static void buildGround(bool pbr) {
     if (!list) list = glGenLists(1);
     flatMat = pbr ? 0 : -1;
     glNewList(list, GL_COMPILE);
-    material(MAT_PLAIN);
     glEnable(GL_TEXTURE_2D);
     const int R = 180;
+    if (pbr) {
+        glEndList();
+        if (!shorePbr) shorePbr = glGenLists(1);
+        glNewList(shorePbr, GL_COMPILE);
+    }
+    material(MAT_PLAIN);
     glDisable(GL_TEXTURE_2D);
     glEnable(GL_BLEND);
     glBegin(GL_QUADS);
@@ -648,6 +653,10 @@ static void buildGround(bool pbr) {
     }
     glEnd();
     glDisable(GL_BLEND);
+    if (pbr) {
+        glEndList();
+        glNewList(list, GL_COMPILE);
+    }
     glEnable(GL_TEXTURE_2D);
     groundMat(MAT_SAND, T_SAND);
     glBegin(GL_TRIANGLES);
@@ -1016,7 +1025,6 @@ bool visible(const View &v, float x, float z, float r) {
 void drawSea(float t) {
     if (cityOn) return;
     if (modern) {
-        lit(false);
         material(MAT_WATER);
         glColor3f(.10f, .34f, .40f);
         glNormal3f(0, 1, 0);
@@ -1052,6 +1060,17 @@ void drawSea(float t) {
     }
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);
+}
+void drawShallows() {
+    if (cityOn) return;
+    glDepthFunc(GL_ALWAYS);
+    glDepthMask(0);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glCallList(shorePbr);
+    glStencilOp(GL_DECR, GL_KEEP, GL_KEEP);
+    glDepthMask(1);
+    glDepthFunc(GL_LESS);
 }
 void drawGround(const View &v) {
     if (cityOn) {

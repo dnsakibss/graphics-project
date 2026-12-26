@@ -5,12 +5,18 @@
 #include "render.h"
 #include "sound.h"
 #include <cctype>
+#include <chrono>
 #include <ctime>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 static int winW = 1280, winH = 720;
 static bool keys[256], special[256], mouseFire, mouseAim, bigMap, wantMouse = true, fullscreen, shiftHeld;
 static bool botMode, quiet, shaders;
 static float camDist = 5, lookIdle = 9, fov = 62;
-static int lastMs, skipWarp;
+static int skipWarp;
+static bool showSpeed, limit60, hidden;
+static double lastTime;
 static View view;
 static V3 camPos;
 static bool haveCam;
@@ -236,17 +242,19 @@ static void drawHeld(const Gait &g, const void *who, V3 at, float yaw, int gun) 
     drawGun(gun);
     glPopMatrix();
 }
-static void drawActors(bool shadow, const View &view) {
+static void drawActors(Pass pass, const View &view) {
+    bool shadow = pass == PASS_SHADOW;
+    float carsTo = shadow ? 130 : pass == PASS_MIRROR ? 200 : 330, pedsTo = shadow ? 60 : pass == PASS_MIRROR ? 90 : 170;
     drawGunShops(view, G.time, shadow);
     for (const Car &c : G.cars) {
         if (!c.active || !visible(view, c.x, c.z, 4)) continue;
-        float d = dist2d(c.x, c.z, view.eye.x, view.eye.z);
-        if (d > (shadow ? 130 : 330)) continue;
+        float d = dist2d(c.x, c.z, ::view.eye.x, ::view.eye.z);  // the player's eye, also when the sun looks
+        if (d > carsTo) continue;
         glPushMatrix();
         placeCar(c);
         V3 pc = c.health <= 0 ? V3(.10f, .10f, .10f) : c.paint;
         lit(true);
-        drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel, shadow ? 99 : d);
+        drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel, shadow ? 99 : pass == PASS_MIRROR ? d * 2 : d);
         if (!shadow && d < 34) drawPlates(c.type, c.plate, d);
         if (!shadow && d < 130) drawLampLight(c, lightNow().night);
         if (c.type == C_RICKSHAW || c.type == C_CNG) {  // open vehicles show who is inside
@@ -290,8 +298,8 @@ static void drawActors(bool shadow, const View &view) {
     lit(true);
     for (const Ped &p : G.peds) {
         if (!p.active || !visible(view, p.x, p.z, 2)) continue;
-        float d = dist2d(p.x, p.z, view.eye.x, view.eye.z);
-        if (d > (shadow ? 60 : 170)) continue;
+        float d = dist2d(p.x, p.z, ::view.eye.x, ::view.eye.z);
+        if (d > pedsTo) continue;
         if (havePeople()) {
             drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .13f, p.z), p.yaw, d, &p, shadow);
             drawHeld(p.gait, &p, V3(p.x, p.y + .13f, p.z), p.yaw, 0);
@@ -332,7 +340,7 @@ static void drawShadows(const Light &L) {
     float m[16] = {1, 0, 0, 0, s.x, 0, s.z, 0, 0, 0, 1, 0, 0, .15f, 0, 1};
     glPushMatrix();
     glMultMatrixf(m);
-    drawActors(true, view);
+    drawActors(PASS_SHADOW, view);
     glPopMatrix();
     glColorMask(1, 1, 1, 1);
     glStencilFunc(GL_EQUAL, 1, 255);
@@ -560,12 +568,13 @@ static void drawContact() {  // the soft dark patch under every car, it keeps th
     }
     glEnd();
 }
-static void passGround(const Light &L) {
-    glDisable(GL_BLEND);
+static void passGround(const View &v, bool counting) {
     drawSea(G.time);
+    if (!counting) drawShallows();
+    drawGround(v);
+}
+static void passMarks(const Light &L) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    lit(false);
-    drawGround(view);
     glEnable(GL_BLEND);
     glDepthMask(0);
     fx(1, true);
@@ -575,12 +584,12 @@ static void passGround(const Light &L) {
     fx(.42f, true);
     drawGroundLight(L);
 }
-static void passSolids(const View &v, bool shadow) {
+static void passSolids(const View &v, Pass pass) {
     lit(false);
     drawDetails(v);
     lit(true);
     drawProps(v, G.time);
-    drawActors(shadow, v);
+    drawActors(pass, v);
 }
 static void passGlows(const Light &L) {
     useTex(0);
@@ -630,7 +639,7 @@ static void renderWorld() {
     Light L = lightNow();
     if (quality != Q_CLASSIC) {
         queueLights(L);
-        ScenePasses p = {drawSky, passGround, passSolids, passGlows};
+        ScenePasses p = {drawSky, passGround, passMarks, passSolids, passGlows};
         renderModern(L, view, G.mode == M_TITLE ? 50 : fov, winW, winH, G.time, G.rain, p);
         if (quality != Q_CLASSIC) return;
     }
@@ -685,7 +694,7 @@ static void renderWorld() {
     drawBuildings(view, L.night);
     shineAhead(L);
     drawProps(view, G.time);
-    drawActors(false, view);
+    drawActors(PASS_MAIN, view);
     glDisable(GL_LIGHT1);
     drawTransparent(L);
 }
@@ -744,11 +753,33 @@ static void watchSpeed() {
     G.note = quality == Q_FAST ? "Graphics set to fast. G changes it" : "Graphics set to classic. G changes it";
     G.noteTime = 5;
 }
+static double seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+static void countFrames() {  // twice a second
+    static int frames = 0;
+    static double since = 0;
+    double now = seconds();
+    frames++;
+    if (now - since < .5) return;
+    float fps = frames / (now - since), ms = gpuMs();
+    char b[96] = "";
+    if (showSpeed && ms > 0)
+        std::snprintf(b, sizeof b, "%.0f fps   GPU %.1f ms a frame, %.0f%% busy", fps, ms, std::min(100.f, ms * fps / 10));
+    else if (showSpeed)
+        std::snprintf(b, sizeof b, "%.0f fps", fps);
+    speedText = b;
+    frames = 0;
+    since = now;
+}
 static void display() {
     if (botMode && quiet) return;
     watchSpeed();
+    countFrames();
+    gpuTimer(true);
     renderWorld();
     drawHud(winW, winH, bigMap);
+    gpuTimer(false);
     glutSwapBuffers();
 }
 
@@ -831,6 +862,12 @@ static void keyDown(unsigned char k, int, int) {
         G.note = NAMES[quality];
         G.noteTime = 3;
     }
+    if (k == 'l') {
+        limit60 = !limit60;
+        screenSync(limit60);
+        G.note = limit60 ? "60 fps limit on" : "No fps limit";
+        G.noteTime = 3;
+    }
     if (k == 'r' && G.pl.car >= 0) {
         radioNext();
         G.note = radioName();
@@ -851,6 +888,7 @@ static void specDown(int k, int, int) {
     if (k >= 0 && k < 256) special[k] = true;
     if (G.mode == M_TITLE && (k == GLUT_KEY_LEFT || k == GLUT_KEY_RIGHT)) changeMap(k == GLUT_KEY_RIGHT ? 1 : -1);
     if (k == 0x70 || k == 0x71) shiftHeld = true;
+    if (k == GLUT_KEY_F3) showSpeed = !showSpeed;
     if (k == GLUT_KEY_F11) {
         fullscreen = !fullscreen;
         if (fullscreen)
@@ -902,16 +940,31 @@ static void step(float dt) {
     Input in = G.mode == M_TITLE ? Input() : botMode ? botInput() : readInput();
     updateGame(in, dt);
 }
-static void tick(int) {
-    int now = glutGet(GLUT_ELAPSED_TIME);
-    float dt = clampf((now - lastMs) / 1000.f, 0, .1f);
-    lastMs = now;
+static void nap() {  // one millisecond
+#ifdef _WIN32
+    Sleep(1);
+#else
+    usleep(1000);
+#endif
+}
+static void windowStatus(int st) {
+    hidden = st == GLUT_HIDDEN || st == GLUT_FULLY_COVERED;
+}
+static void frame() {
+    static double due = 0;
+    double now = seconds(), gap = hidden ? .05 : limit60 ? 1 / 60.5 : .002;  // .002: only so that no step is empty
+    while (now < due) {
+        if (due - now > .0015) nap();
+        now = seconds();
+    }
+    due = std::max(due + gap, now);
+    float dt = clampf((float)(now - lastTime), 0, .1f);
+    lastTime = now;
     int n = std::max(1, (int)std::ceil(dt / .0168f));
     for (int i = 0; i < n; i++) step(dt / n);
     updateCamera(dt);
     updateSound();
     glutPostRedisplay();
-    glutTimerFunc(12, tick, 0);
 }
 static void reshape(int w, int h) {
     winW = std::max(1, w);
@@ -1251,8 +1304,13 @@ int main(int argc, char **argv) {
     glutPassiveMotionFunc(mouseMove);
     glutSetKeyRepeat(GLUT_KEY_REPEAT_OFF);
     glutIgnoreKeyRepeat(1);
-    lastMs = glutGet(GLUT_ELAPSED_TIME);
-    glutTimerFunc(12, tick, 0);
+    glutWindowStatusFunc(windowStatus);
+    screenSync(false);
+#ifdef _WIN32
+    timeBeginPeriod(1);  // so that the 60 fps limit can wait in small steps
+#endif
+    lastTime = seconds();
+    glutIdleFunc(frame);
     glutMainLoop();
     return 0;
 }
