@@ -1,0 +1,804 @@
+#include "render.h"
+#include <cstddef>
+#ifndef __APPLE__
+#include <GL/freeglut.h>
+#endif
+Quality quality = Q_FULL;
+bool modern = false;
+static std::vector<Inst> insts;
+struct Batch {
+    int base, nb, nd;
+    float x, z, r;
+};
+static std::vector<Batch> batches;
+static bool instDirty = true;
+void clearBatches() {
+    insts.clear();
+    batches.clear();
+    instDirty = true;
+}
+int instanceCount() {
+    return (int)insts.size();
+}
+void addBatch(const std::vector<Inst> &b, const std::vector<Inst> &d, float x, float z, float r) {
+    Batch q = {(int)insts.size(), (int)b.size(), (int)d.size(), x, z, r};
+    insts.insert(insts.end(), b.begin(), b.end());
+    insts.insert(insts.end(), d.begin(), d.end());
+    batches.push_back(q);
+    instDirty = true;
+}
+#ifdef __APPLE__
+bool initRenderer() {
+    return false;
+}
+void drawBatches(const View &, float) {}
+void renderModern(const Light &, const View &, float, int, int, float, float, const ScenePasses &) {}
+void useTex(GLuint id) {
+    if (id) {
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, id);
+    } else
+        glDisable(GL_TEXTURE_2D);
+}
+void fx(float, bool) {}
+void lit(bool) {}
+void pointLight(V3, float, V3, float) {}
+#else
+#include "shaders.h"
+#ifndef APIENTRY
+#define APIENTRY
+#endif
+// ---------- the few GL 3.3 entry points we need, loaded by hand ----------
+typedef std::ptrdiff_t GxSize;
+#define GX_LIST(X)                                                                                                     \
+    X(GLuint, CreateShader, (GLenum))                                                                                  \
+    X(void, ShaderSource, (GLuint, GLsizei, const char *const *, const GLint *)) X(void, CompileShader, (GLuint)) X(   \
+        void, GetShaderiv, (GLuint, GLenum, GLint *)) X(void, GetShaderInfoLog, (GLuint, GLsizei, GLsizei *, char *))  \
+        X(GLuint, CreateProgram, (void)) X(void, AttachShader, (GLuint, GLuint)) X(void, LinkProgram, (GLuint)) X(     \
+            void, GetProgramiv, (GLuint, GLenum, GLint *)) X(void, GetProgramInfoLog,                                  \
+                                                             (GLuint, GLsizei, GLsizei *, char *))                     \
+            X(void, UseProgram, (GLuint)) X(GLint, GetUniformLocation, (GLuint, const char *)) X(                      \
+                void, Uniform1i, (GLint, GLint)) X(void, Uniform1f, (GLint, GLfloat))                                  \
+                X(void, Uniform2f, (GLint, GLfloat, GLfloat)) X(void, Uniform3f, (GLint, GLfloat, GLfloat, GLfloat))   \
+                    X(void, Uniform3fv,                                                                                \
+                      (GLint, GLsizei, const GLfloat *)) X(void, Uniform4fv, (GLint, GLsizei, const GLfloat *))        \
+                        X(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat *))                        \
+                            X(void, GenBuffers, (GLsizei, GLuint *)) X(void, BindBuffer, (GLenum, GLuint)) X(          \
+                                void,                                                                                  \
+                                BufferData,                                                                            \
+                                (GLenum, GxSize, const void *, GLenum)) X(void, GenVertexArrays, (GLsizei, GLuint *))  \
+                                X(void, BindVertexArray, (GLuint)) X(void, EnableVertexAttribArray, (GLuint)) X(       \
+                                    void, VertexAttribPointer,                                                         \
+                                    (GLuint, GLint, GLenum, GLboolean, GLsizei,                                        \
+                                     const void *)) X(void, VertexAttribDivisor, (GLuint, GLuint))                     \
+                                    X(void, DrawArraysInstanced,                                                       \
+                                      (GLenum, GLint, GLsizei, GLsizei)) X(void, GenFramebuffers, (GLsizei, GLuint *)) \
+                                        X(void, BindFramebuffer, (GLenum, GLuint))                                     \
+                                            X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))     \
+                                                X(GLenum, CheckFramebufferStatus,                                      \
+                                                  (GLenum)) X(void, DeleteFramebuffers, (GLsizei, const GLuint *))     \
+                                                    X(void, ActiveTexture, (GLenum)) X(void, GenerateMipmap, (GLenum)) \
+                                                        X(void, TexImage3D,                                            \
+                                                          (GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei,            \
+                                                           GLint, GLenum, GLenum, const void *))                       \
+                                                            X(void, TexSubImage3D,                                     \
+                                                              (GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei,   \
+                                                               GLsizei, GLenum, GLenum, const void *))
+#define X(r, n, a)                \
+    typedef r(APIENTRY *Fn##n) a; \
+    static Fn##n gx##n;
+GX_LIST(X)
+#undef X
+enum {
+    FRAG = 0x8B30,
+    VERT = 0x8B31,
+    COMPILED = 0x8B81,
+    LINKED = 0x8B82,
+    ABUF = 0x8892,
+    STATIC = 0x88E4,
+    FB = 0x8D40,
+    COL0 = 0x8CE0,
+    DEP = 0x8D00,
+    TEX0 = 0x84C0,
+    ARR = 0x8C1A,
+    RGBA16F_ = 0x881A,
+    D24 = 0x81A6,
+    CMPMODE = 0x884C,
+    CMPREF = 0x884E,
+    CMPFUNC = 0x884D,
+    FBOK = 0x8CD5,
+    HALF_ = 0x140B,
+    BORDER = 0x812D
+};
+
+struct Prog {
+    GLuint id;
+    std::vector<std::pair<std::string, GLint> > loc;
+    GLint u(const char *n) {
+        for (size_t i = 0; i < loc.size(); i++)
+            if (loc[i].first == n) return loc[i].second;
+        GLint l = gxGetUniformLocation(id, n);
+        loc.push_back(std::make_pair(std::string(n), l));
+        return l;
+    }
+};
+static Prog pLit, pInst, pFx, pDepth, pDepthI, pVol, pDown, pUp, pGrade, pFxaa;
+static bool buildOk = true;
+static GLuint compile(GLenum type, const std::string &src, const char *name) {
+    GLuint s = gxCreateShader(type);
+    const char *p = src.c_str();
+    gxShaderSource(s, 1, &p, 0);
+    gxCompileShader(s);
+    GLint ok = 0;
+    gxGetShaderiv(s, COMPILED, &ok);
+    if (!ok) {
+        char log[2000];
+        gxGetShaderInfoLog(s, 2000, 0, log);
+        std::fprintf(stderr, "Shader %s failed:\n%s\n", name, log);
+        buildOk = false;
+    }
+    return s;
+}
+static Prog program(const std::string &vs, const std::string &fs, const char *name) {
+    Prog p;
+    p.id = gxCreateProgram();
+    gxAttachShader(p.id, compile(VERT, vs, name));
+    gxAttachShader(p.id, compile(FRAG, fs, name));
+    gxLinkProgram(p.id);
+    GLint ok = 0;
+    gxGetProgramiv(p.id, LINKED, &ok);
+    if (!ok) {
+        char log[2000];
+        gxGetProgramInfoLog(p.id, 2000, 0, log);
+        std::fprintf(stderr, "Program %s failed:\n%s\n", name, log);
+        buildOk = false;
+    }
+    return p;
+}
+
+// ---------- 4x4 matrices, column major ----------
+struct M4 {
+    float m[16];
+};
+static M4 mul(const M4 &a, const M4 &b) {
+    M4 r;
+    for (int c = 0; c < 4; c++)
+        for (int i = 0; i < 4; i++) {
+            r.m[c * 4 + i] = 0;
+            for (int k = 0; k < 4; k++) r.m[c * 4 + i] += a.m[k * 4 + i] * b.m[c * 4 + k];
+        }
+    return r;
+}
+static M4 inverse(const M4 &a) {
+    double w[4][8];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            w[i][j] = a.m[j * 4 + i];
+            w[i][j + 4] = i == j;
+        }
+    for (int i = 0; i < 4; i++) {
+        int p = i;
+        for (int k = i + 1; k < 4; k++)
+            if (std::fabs(w[k][i]) > std::fabs(w[p][i])) p = k;
+        for (int j = 0; j < 8; j++) std::swap(w[i][j], w[p][j]);
+        double d = w[i][i];
+        for (int j = 0; j < 8; j++) w[i][j] /= d;
+        for (int k = 0; k < 4; k++)
+            if (k != i) {
+                double f = w[k][i];
+                for (int j = 0; j < 8; j++) w[k][j] -= f * w[i][j];
+            }
+    }
+    M4 r;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) r.m[j * 4 + i] = (float)w[i][j + 4];
+    return r;
+}
+static M4 lookM(V3 e, V3 f, V3 r, V3 u) {
+    M4 m = {{r.x, u.x, -f.x, 0, r.y, u.y, -f.y, 0, r.z, u.z, -f.z, 0, -dot(r, e), -dot(u, e), dot(f, e), 1}};
+    return m;
+}
+static M4 perspM(float fovy, float asp, float n, float f) {
+    float t = 1 / std::tan(fovy * PI / 360);
+    M4 m = {{t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0}};
+    return m;
+}
+static M4 orthoM(float r, float n, float f) {
+    M4 m = {{1 / r, 0, 0, 0, 0, 1 / r, 0, 0, 0, 0, -2 / (f - n), 0, 0, 0, -(f + n) / (f - n), 1}};
+    return m;
+}
+
+// ---------- PBR texture set: albedo + height, normal + roughness + occlusion ----------
+static float hsh(int x, int y, int s) {
+    unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u + (unsigned)s * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.f;
+}
+static float vns(float x, float y, int per, int s) {
+    int xi = (int)std::floor(x), yi = (int)std::floor(y);
+    float fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx);
+    fy = fy * fy * (3 - 2 * fy);
+    auto h = [&](int a, int b) { return hsh(((a % per) + per) % per, ((b % per) + per) % per, s); };
+    return mix(mix(h(xi, yi), h(xi + 1, yi), fx), mix(h(xi, yi + 1), h(xi + 1, yi + 1), fx), fy);
+}
+static float fb(float u, float v, int per, int s, int oct = 4) {
+    float a = .5f, r = 0;
+    for (int i = 0; i < oct; i++) {
+        r += a * vns(u * per, v * per, per, s + i);
+        per *= 2;
+        a *= .5f;
+    }
+    return r / (1 - std::pow(.5f, oct));
+}
+static GLuint texAlb, texNrm;
+const int TS = 512, LAYERS = 9;
+struct Texel {
+    V3 c;
+    float h, r;
+};
+static Texel texel(int L, float u, float v, int x, int y, const std::vector<float> &scr) {
+    Texel t = {V3(.5f, .5f, .5f), .5f, .8f};
+    float n = fb(u, v, 8, 5 + L * 31), fine = hsh(x, y, L + 3);
+    if (L == 0) {  // brick: 9 x 28 courses, chipped edges, soot and pale mortar
+        const int C = 9, R = 28;
+        float by = v * R;
+        int row = (int)by;
+        float bx = u * C + (row & 1) * .5f;
+        int cx = ((int)bx) % C;
+        float fx = bx - std::floor(bx), fy = by - row, wob = (fb(u, v, 32, 77, 2) - .5f) * .10f;
+        float ex = std::min(fx, 1 - fx) * 3.1f, ey = std::min(fy, 1 - fy), e = std::min(ex, ey) + wob,
+              m = smooth(.07f, .15f, e);
+        float k = hsh(cx, row, 9), k2 = hsh(cx, row, 10);
+        V3 b = mix(V3(.36f, .13f, .085f), V3(.52f, .24f, .15f), k);
+        if (k2 > .88f) b = V3(.20f, .10f, .085f);
+        b = b * (.75f + .5f * n) * (.92f + .16f * fine);
+        float soot = smooth(.55f, .78f, fb(u, v, 5, 91));
+        b = mix(b, b * .5f, soot * .6f);
+        t.c = mix(V3(.50f, .46f, .40f) * (.8f + .3f * fine), b, m);
+        t.h = m * (.65f + .25f * k + .2f * (n - .5f)) + (1 - m) * .18f * fine;
+        t.r = mix(.95f, .72f + .15f * n, m);
+    } else if (L == 1 || L == 7) {  // concrete and stained plaster with cracks and peeling
+        float crack = std::fabs(fb(u, v, 5, 140 + L) - .5f), pit = smooth(.80f, .95f, vns(u * 96, v * 96, 96, 7)),
+              st = fb(u, v, 3, 150 + L);
+        t.c = V3(.60f, .585f, .56f) * (.72f + .5f * n) * (.96f + .08f * fine);
+        float ck = 1 - smooth(.002f, .011f, crack * (1 + 3 * vns(u * 7, v * 7, 7, 3)));
+        t.h = .62f + .18f * (n - .5f) - pit * .22f - ck * .4f;
+        t.c = t.c * (1 - .5f * ck - .25f * pit);
+        if (L == 7) {
+            float peel = smooth(.66f, .69f, st);
+            t.c = mix(t.c * 1.12f, V3(.36f, .27f, .21f) * (.7f + .5f * n), peel);
+            t.h -= peel * .22f;
+        } else
+            t.c = t.c * (.82f + .32f * st);
+        t.r = .82f + .12f * fine;
+    } else if (L == 2) {  // corrugated steel with rust blooming from the seams
+        float w = std::sin(u * 2 * PI * 12), run = vns(u * 40, v * 5, 40, 12),
+              ru = smooth(.50f, .68f, fb(u, v, 5, 200, 5) * .72f + run * .30f + (v < .05f || v > .95f ? .16f : 0));
+        V3 steel = V3(.60f, .61f, .62f) * (.85f + .25f * n),
+           rust = mix(V3(.17f, .055f, .02f), V3(.46f, .19f, .06f), fb(u, v, 24, 210));
+        t.c = mix(steel, rust, ru);
+        t.h = .5f + .33f * w + ru * .10f * (n - .3f);
+        t.r = mix(.42f, .93f, ru);
+    } else if (L == 3) {  // asphalt: aggregate, cracks, patches
+        float ag = vns(u * 128, v * 128, 128, 21), crack = std::fabs(fb(u, v, 4, 230) - .5f),
+              ck = (1 - smooth(.0008f, .004f, crack)) * smooth(.45f, .62f, fb(u, v, 3, 240));
+        float patch = smooth(.60f, .62f, vns(u * 3, v * 3, 3, 33));
+        float k = .13f * (.7f + .5f * n) + .07f * (ag > .72f ? ag : 0) - patch * .035f;
+        k *= 1 - .45f * ck;
+        t.c = V3(k, k, k * 1.04f);
+        t.h = .45f + .35f * ag - .4f * ck;
+        t.r = .80f - .1f * ag;
+    } else if (L == 4) {  // paving slabs
+        int sx = (int)(u * 4), sy = (int)(v * 4);
+        float fx = u * 4 - sx, fy = v * 4 - sy, e = std::min(std::min(fx, 1 - fx), std::min(fy, 1 - fy)),
+              m = smooth(.008f, .030f, e), k = hsh(sx, sy, 41);
+        t.c = mix(V3(.20f, .19f, .17f),
+                  V3(.50f, .47f, .43f) * (.80f + .25f * k) * (.75f + .45f * n) * (.94f + .12f * fine), m);
+        t.h = m * (.6f + .15f * k + .12f * n);
+        t.r = .78f;
+    } else if (L == 5) {  // grass
+        float b = vns(u * 170, v * 90, 1 << 20, 51), d = fb(u, v, 9, 260);
+        t.c = mix(V3(.055f, .12f, .03f), V3(.17f, .29f, .07f), b * .6f + n * .5f);
+        t.c = mix(t.c, V3(.30f, .25f, .13f), smooth(.64f, .82f, d) * .7f);
+        t.h = b;
+        t.r = .95f;
+    } else if (L == 6) {  // sand
+        float rp = std::sin((v * 14 + fb(u, v, 4, 270) * 2.2f) * 2 * PI);
+        t.c = V3(.70f, .57f, .39f) * (.80f + .3f * n + .05f * rp) * (.93f + .14f * fine);
+        t.h = .5f + .15f * rp + .2f * fine;
+        t.r = .95f;
+    } else {  // car paint wear: red = 1 - scratch, green = rust chips
+        float s = scr[y * TS + x], chip = smooth(.755f, .80f, fb(u, v, 14, 300)) * smooth(.52f, .70f, fb(u, v, 3, 310));
+        t.c = V3(1 - s, chip, 0);
+        t.h = .6f - .3f * s - .3f * chip;
+        t.r = .5f;
+    }
+    return t;
+}
+static void makePbr() {
+    std::vector<float> scr(TS * TS, 0.f);
+    Rng g(8);
+    for (int i = 0; i < 90; i++) {
+        float x = g.f() * TS, y = g.f() * TS, a = g.range(-.5f, .5f) + (g.f() < .2f ? 1.4f : 0), L = g.range(15, 190),
+              s = g.range(.25f, 1);
+        for (float d = 0; d < L; d += .5f) {
+            int px = ((int)(x + std::cos(a) * d) % TS + TS) % TS,
+                py = ((int)(y + std::sin(a) * d + 3 * std::sin(d * .02f)) % TS + TS) % TS;
+            scr[py * TS + px] = std::max(scr[py * TS + px], s * (1 - d / L));
+        }
+    }
+    std::vector<unsigned char> A(TS * TS * 4), B(TS * TS * 4);
+    std::vector<Texel> T(TS * TS);
+    GLuint t[2];
+    glGenTextures(2, t);
+    texAlb = t[0];
+    texNrm = t[1];
+    for (int k = 0; k < 2; k++) {
+        glBindTexture(ARR, t[k]);
+        gxTexImage3D(ARR, 0, GL_RGBA8, TS, TS, LAYERS, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for (int L = 0; L < LAYERS; L++) {
+        for (int y = 0; y < TS; y++)
+            for (int x = 0; x < TS; x++) T[y * TS + x] = texel(L, (x + .5f) / TS, (y + .5f) / TS, x, y, scr);
+        for (int y = 0; y < TS; y++)
+            for (int x = 0; x < TS; x++) {
+                const Texel &q = T[y * TS + x];
+                auto H = [&](int a, int b) { return T[((b + TS) % TS) * TS + (a + TS) % TS].h; };
+                float k = L == 3 || L == 5 ? 1.6f : 3.2f, dx = (H(x - 1, y) - H(x + 1, y)) * k,
+                      dy = (H(x, y - 1) - H(x, y + 1)) * k,
+                      av = (H(x + 5, y) + H(x - 5, y) + H(x, y + 5) + H(x, y - 5)) / 4,
+                      ao = clampf(1 - (av - q.h) * 1.5f, .35f, 1);
+                float a[4] = {q.c.x, q.c.y, q.c.z, q.h},
+                      b[4] = {clampf(dx, -1, 1) * .5f + .5f, clampf(dy, -1, 1) * .5f + .5f, q.r, ao};
+                for (int c = 0; c < 4; c++) {
+                    A[(y * TS + x) * 4 + c] = (unsigned char)(clampf(a[c], 0, 1) * 255);
+                    B[(y * TS + x) * 4 + c] = (unsigned char)(clampf(b[c], 0, 1) * 255);
+                }
+            }
+        glBindTexture(ARR, texAlb);
+        gxTexSubImage3D(ARR, 0, 0, 0, L, TS, TS, 1, GL_RGBA, GL_UNSIGNED_BYTE, &A[0]);
+        glBindTexture(ARR, texNrm);
+        gxTexSubImage3D(ARR, 0, 0, 0, L, TS, TS, 1, GL_RGBA, GL_UNSIGNED_BYTE, &B[0]);
+    }
+    for (int k = 0; k < 2; k++) {
+        glBindTexture(ARR, t[k]);
+        glTexParameteri(ARR, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(ARR, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameterf(ARR, 0x84FE, 8);
+        glGetError();
+        gxGenerateMipmap(ARR);
+    }
+}
+
+// ---------- render targets ----------
+struct Target {
+    GLuint fb, color, depth;
+    int w, h;
+};
+static Target scene, refl, vol, ldr, shadowT, bloom[6];
+static GLuint white, vao, cubeVbo, instVbo, emptyVao;
+static GLuint makeTex(int w, int h, GLenum in, GLenum fmt, GLenum type, GLenum filt) {
+    GLuint t;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, in, w, h, 0, fmt, type, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filt);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+}
+static void drop(Target &t) {
+    if (t.fb) {
+        gxDeleteFramebuffers(1, &t.fb);
+        glDeleteTextures(1, &t.color);
+        if (t.depth) glDeleteTextures(1, &t.depth);
+    }
+    t = Target();
+}
+static bool make(Target &t, int w, int h, bool hdr, bool depth) {
+    drop(t);
+    t.w = std::max(1, w);
+    t.h = std::max(1, h);
+    t.color = makeTex(t.w, t.h, hdr ? RGBA16F_ : GL_RGBA8, GL_RGBA, hdr ? HALF_ : GL_UNSIGNED_BYTE, GL_LINEAR);
+    if (depth) t.depth = makeTex(t.w, t.h, D24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, GL_NEAREST);
+    gxGenFramebuffers(1, &t.fb);
+    gxBindFramebuffer(FB, t.fb);
+    gxFramebufferTexture2D(FB, COL0, GL_TEXTURE_2D, t.color, 0);
+    if (depth) gxFramebufferTexture2D(FB, DEP, GL_TEXTURE_2D, t.depth, 0);
+    bool ok = gxCheckFramebufferStatus(FB) == FBOK;
+    gxBindFramebuffer(FB, 0);
+    return ok;
+}
+static int tw, th;
+static Quality tq;
+static bool targets(int w, int h) {
+    if (w == tw && h == th && quality == tq) return true;
+    tw = w;
+    th = h;
+    tq = quality;
+    float s = quality == Q_FULL ? 1.f : .75f;
+    int W = (int)(w * s), H = (int)(h * s);
+    bool ok = make(scene, W, H, true, true) && make(refl, W / 2, H / 2, true, true) &&
+              make(vol, W / 2, H / 2, true, false) && make(ldr, W, H, false, false);
+    glBindTexture(GL_TEXTURE_2D, refl.color);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    gxGenerateMipmap(GL_TEXTURE_2D);
+    for (int i = 0; i < 6; i++) ok = ok && make(bloom[i], W >> (i + 1), H >> (i + 1), true, false);
+    drop(shadowT);
+    int S = quality == Q_FULL ? 3072 : 1536;
+    shadowT.w = shadowT.h = S;
+    shadowT.depth = makeTex(S, S, D24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, CMPMODE, CMPREF);
+    glTexParameteri(GL_TEXTURE_2D, CMPFUNC, GL_LEQUAL);
+    shadowT.color = makeTex(S, S, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
+    gxGenFramebuffers(1, &shadowT.fb);
+    gxBindFramebuffer(FB, shadowT.fb);
+    gxFramebufferTexture2D(FB, COL0, GL_TEXTURE_2D, shadowT.color, 0);
+    gxFramebufferTexture2D(FB, DEP, GL_TEXTURE_2D, shadowT.depth, 0);
+    ok = ok && gxCheckFramebufferStatus(FB) == FBOK;
+    gxBindFramebuffer(FB, 0);
+    return ok;
+}
+
+bool initRenderer() {
+    int maj = 0, min = 0;
+    const char *v = (const char *)glGetString(GL_VERSION);
+    if (!v || std::sscanf(v, "%d.%d", &maj, &min) != 2 || maj * 10 + min < 33) return false;
+#define X(r, n, a)                                      \
+    gx##n = (Fn##n)(void *)glutGetProcAddress("gl" #n); \
+    if (!gx##n) return false;
+    GX_LIST(X)
+#undef X
+    std::string C = GLSL_COMMON, D = "#version 330 compatibility\n";
+    pLit = program(C + VS_LIST, C + FS_LIT, "lit");
+    pInst = program(C + VS_INST, C + FS_INST, "buildings");
+    pFx = program(C + VS_LIST, C + FS_FX, "fx");
+    pDepth = program(D + "void main() { gl_Position = ftransform(); }\n", FS_DEPTH, "depth");
+    pDepthI = program(C + VS_INST, FS_DEPTH, "building depth");
+    pVol = program(VS_FULL, C + FS_VOL, "volumetric");
+    pDown = program(VS_FULL, FS_DOWN, "bloom down");
+    pUp = program(VS_FULL, FS_UP, "bloom up");
+    pGrade = program(VS_FULL, FS_GRADE, "grade");
+    pFxaa = program(VS_FULL, FS_FXAA, "fxaa");
+    gxUseProgram(0);
+    if (!buildOk) return false;
+    makePbr();
+    unsigned char w[4] = {255, 255, 255, 255};
+    glGenTextures(1, &white);
+    glBindTexture(GL_TEXTURE_2D, white);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, w);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    std::vector<float> c;
+    for (int ax = 0; ax < 3; ax++)
+        for (int s = -1; s <= 1; s += 2) {
+            if (ax == 1 && s < 0) continue;
+            static const float q[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+            for (int i = 0; i < 6; i++) {
+                float p[3], n[3] = {0, 0, 0};
+                p[ax] = s * .5f;
+                p[(ax + 1) % 3] = q[i][0] * .5f;
+                p[(ax + 2) % 3] = q[i][1] * .5f;
+                p[1] += .5f;
+                n[ax] = (float)s;
+                c.insert(c.end(), p, p + 3);
+                c.insert(c.end(), n, n + 3);
+            }
+        }
+    gxGenVertexArrays(1, &vao);
+    gxGenVertexArrays(1, &emptyVao);
+    gxGenBuffers(1, &cubeVbo);
+    gxGenBuffers(1, &instVbo);
+    gxBindVertexArray(vao);
+    gxBindBuffer(ABUF, cubeVbo);
+    gxBufferData(ABUF, c.size() * 4, &c[0], STATIC);
+    gxEnableVertexAttribArray(0);
+    gxVertexAttribPointer(0, 3, GL_FLOAT, 0, 24, 0);
+    gxEnableVertexAttribArray(1);
+    gxVertexAttribPointer(1, 3, GL_FLOAT, 0, 24, (void *)12);
+    for (int i = 2; i < 5; i++) {
+        gxEnableVertexAttribArray(i);
+        gxVertexAttribDivisor(i, 1);
+    }
+    gxBindVertexArray(0);
+    gxBindBuffer(ABUF, 0);
+    return targets(640, 360) && glGetError() == 0;
+}
+
+// ---------- per-frame state ----------
+static const Light *fl;
+static V3 fEye;
+static float fTime, fRain, fogA, fogB;
+static M4 mV, mP, mVP, mInvV, mShadow;
+static int fPass, scrW, scrH;
+static bool depthOnly;
+struct PL {
+    V3 p, c;
+    float r, d;
+};
+static std::vector<PL> queued, lights;
+void pointLight(V3 p, float r, V3 c, float k) {
+    PL q = {p, V3(std::pow(c.x, 2.2f), std::pow(c.y, 2.2f), std::pow(c.z, 2.2f)) * k, r, 0};
+    queued.push_back(q);
+}
+static V3 lin(V3 c) {
+    return V3(std::pow(std::max(c.x, 0.f), 2.2f), std::pow(std::max(c.y, 0.f), 2.2f),
+              std::pow(std::max(c.z, 0.f), 2.2f));
+}
+static V3 desat(V3 c, float k) {
+    float g = (c.x + c.y + c.z) / 3;
+    return mix(c, V3(g, g, g), k);
+}
+static void u3(Prog &p, const char *n, V3 v) {
+    gxUniform3f(p.u(n), v.x, v.y, v.z);
+}
+static void bindTex(int unit, GLenum target, GLuint t) {
+    gxActiveTexture(TEX0 + unit);
+    glBindTexture(target, t);
+    gxActiveTexture(TEX0);
+}
+static void common(Prog &p) {
+    gxUseProgram(p.id);
+    gxUniformMatrix4fv(p.u("uInvView"), 1, 0, mInvV.m);
+    gxUniformMatrix4fv(p.u("uShadow"), 1, 0, mShadow.m);
+    gxUniformMatrix4fv(p.u("uVP"), 1, 0, mVP.m);
+    u3(p, "uEye", fEye);
+    u3(p, "uSunDir", fl->dir);
+    u3(p, "uSun", lin(fl->sun) * mix(1.1f, 3.1f, fl->day));
+    u3(p, "uAmb", desat(lin(fl->amb), .72f * fl->night) * mix(.95f, 1.5f, fl->day) * mix(.8f, 1.f, fl->day));
+    u3(p, "uSky", lin(fl->sky));
+    u3(p, "uHorizon", lin(fl->horizon));
+    gxUniform2f(p.u("uScreen"), (float)scrW, (float)scrH);
+    gxUniform2f(p.u("uFogR"), fogA, fogB);
+    gxUniform1f(p.u("uTime"), fTime);
+    gxUniform1f(p.u("uNight"), fl->night);
+    gxUniform1f(p.u("uRain"), fRain);
+    gxUniform1i(p.u("uPass"), fPass);
+    gxUniform1i(p.u("uAlb"), 1);
+    gxUniform1i(p.u("uNrm"), 2);
+    gxUniform1i(p.u("uShad"), 3);
+    gxUniform1i(p.u("uRefl"), 4);
+    gxUniform1i(p.u("uTex"), 0);
+    float a[64], b[48];
+    int n = std::min((int)lights.size(), 16);
+    for (int i = 0; i < n; i++) {
+        a[i * 4] = lights[i].p.x;
+        a[i * 4 + 1] = lights[i].p.y;
+        a[i * 4 + 2] = lights[i].p.z;
+        a[i * 4 + 3] = lights[i].r;
+        b[i * 3] = lights[i].c.x;
+        b[i * 3 + 1] = lights[i].c.y;
+        b[i * 3 + 2] = lights[i].c.z;
+    }
+    gxUniform1i(p.u("uLN"), n);
+    if (n) {
+        gxUniform4fv(p.u("uL"), n, a);
+        gxUniform3fv(p.u("uLC"), n, b);
+    }
+}
+void useTex(GLuint id) {
+    if (modern) {
+        glBindTexture(GL_TEXTURE_2D, id ? id : white);
+        return;
+    }
+    if (id) {
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, id);
+    } else
+        glDisable(GL_TEXTURE_2D);
+}
+void fx(float gain, bool fog) {
+    if (!modern || depthOnly) return;
+    gxUseProgram(pFx.id);
+    gxUniform1f(pFx.u("uGain"), gain);
+    gxUniform1i(pFx.u("uFogOn"), fog);
+}
+void lit(bool local) {
+    if (!modern) return;
+    if (depthOnly) {
+        gxUseProgram(pDepth.id);
+        return;
+    }
+    gxUseProgram(pLit.id);
+    gxUniform1i(pLit.u("uLocal"), local);
+}
+void drawBatches(const View &v, float dd) {
+    if (instDirty) {
+        gxBindBuffer(ABUF, instVbo);
+        gxBufferData(ABUF, insts.size() * sizeof(Inst), insts.empty() ? 0 : &insts[0], STATIC);
+        instDirty = false;
+    }
+    Prog &p = depthOnly ? pDepthI : pInst;
+    gxUseProgram(p.id);
+    gxUniformMatrix4fv(p.u("uVP"), 1, 0, mVP.m);
+    gxBindVertexArray(vao);
+    gxBindBuffer(ABUF, instVbo);
+    for (size_t i = 0; i < batches.size(); i++) {
+        const Batch &b = batches[i];
+        if (!visible(v, b.x, b.z, b.r)) continue;
+        int n = b.nb + (dist2d(b.x, b.z, v.eye.x, v.eye.z) - b.r < dd ? b.nd : 0);
+        if (!n) continue;
+        size_t o = b.base * sizeof(Inst);
+        for (int k = 0; k < 3; k++) gxVertexAttribPointer(2 + k, 4, GL_FLOAT, 0, sizeof(Inst), (void *)(o + k * 16));
+        gxDrawArraysInstanced(GL_TRIANGLES, 0, 30, n);
+    }
+    gxBindVertexArray(0);
+    gxBindBuffer(ABUF, 0);
+}
+static void full(Prog &p, Target &t) {
+    gxBindFramebuffer(FB, t.fb);
+    glViewport(0, 0, t.w, t.h);
+    gxUseProgram(p.id);
+}
+static void tri() {
+    gxBindVertexArray(emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    gxBindVertexArray(0);
+}
+static void setView(const M4 &V) {
+    mV = V;
+    mVP = mul(mP, mV);
+    mInvV = inverse(mV);
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrixf(mP.m);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadMatrixf(mV.m);
+}
+static void worldPass(const Light &L, const View &v, const ScenePasses &p, bool mirror) {
+    common(pInst);
+    common(pLit);
+    common(pFx);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+    glDisable(GL_CULL_FACE);
+    glDepthMask(1);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    p.sky(L);
+    glEnable(GL_DEPTH_TEST);
+    if (!mirror) {
+        glDepthFunc(GL_ALWAYS);
+        p.ground(L);
+    }
+    glDepthMask(1);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_BLEND);
+    drawBatches(v, mirror ? 0 : (quality == Q_FULL ? 170 : 90));
+    p.solids(v, false);
+    p.glows(L);
+}
+void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
+                  const ScenePasses &p) {
+    if (!targets(w, h)) {
+        quality = Q_CLASSIC;
+        return;
+    }
+    modern = true;
+    fl = &L;
+    fTime = time;
+    fRain = rain;
+    fogA = mix(150, 20, rain);
+    fogB = v.fogEnd;
+    lights.swap(queued);
+    queued.clear();
+    for (size_t i = 0; i < lights.size(); i++) {
+        V3 d = lights[i].p - (v.eye + v.fwd * 22);
+        lights[i].d = dot(d, d);
+    }
+    std::sort(lights.begin(), lights.end(), [](const PL &a, const PL &b) { return a.d < b.d; });
+    for (int i = 11; i < 16 && i < (int)lights.size(); i++) lights[i].c = lights[i].c * ((16 - i) / 6.f);
+    // shadow map, snapped to whole texels so edges stay still
+    float R = 170;
+    V3 f = L.dir * -1, r = norm(cross(f, V3(0, 1, 0))), u = cross(r, f), c = v.eye + V3(v.fwd.x, 0, v.fwd.z) * 90;
+    c.y = 0;
+    float px = 2 * R / shadowT.w, a = dot(c, r), b = dot(c, u);
+    c = c + r * (std::floor(a / px) * px - a) + u * (std::floor(b / px) * px - b);
+    mP = orthoM(R, 10, 900);
+    setView(lookM(c + L.dir * 450, f, r, u));
+    mShadow = mVP;
+    depthOnly = true;
+    gxBindFramebuffer(FB, shadowT.fb);
+    glViewport(0, 0, shadowT.w, shadowT.h);
+    glDepthMask(1);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_BLEND);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(2.2f, 4);
+    View sv = v;
+    sv.eye = c;
+    sv.fwd = V3(0, -1, 0);
+    sv.fogEnd = 230;
+    common(pDepthI);
+    drawBatches(sv, 60);
+    lit(false);
+    p.solids(sv, true);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    depthOnly = false;
+    bindTex(1, ARR, texAlb);
+    bindTex(2, ARR, texNrm);
+    bindTex(3, GL_TEXTURE_2D, shadowT.depth);
+    bindTex(4, GL_TEXTURE_2D, white);
+    mP = perspM(fovDeg, (float)w / h, .25f, 3600);
+    M4 view = lookM(v.eye, v.fwd, v.right, v.up), flip = {{1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    fPass = 1;
+    fEye = V3(v.eye.x, -v.eye.y, v.eye.z);
+    scrW = refl.w;
+    scrH = refl.h;
+    setView(mul(view, flip));
+    gxBindFramebuffer(FB, refl.fb);
+    glViewport(0, 0, refl.w, refl.h);
+    worldPass(L, v, p, true);
+    glBindTexture(GL_TEXTURE_2D, refl.color);
+    gxGenerateMipmap(GL_TEXTURE_2D);
+    fPass = 0;
+    fEye = v.eye;
+    scrW = scene.w;
+    scrH = scene.h;
+    setView(view);
+    bindTex(4, GL_TEXTURE_2D, refl.color);
+    gxBindFramebuffer(FB, scene.fb);
+    glViewport(0, 0, scene.w, scene.h);
+    worldPass(L, v, p, false);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDepthMask(0);
+    bool dv = quality == Q_FULL;
+    if (dv) {
+        full(pVol, vol);
+        common(pVol);
+        M4 iv = inverse(mVP);
+        gxUniformMatrix4fv(pVol.u("uInvVP"), 1, 0, iv.m);
+        bindTex(5, GL_TEXTURE_2D, scene.depth);
+        gxUniform1i(pVol.u("uDepth"), 5);
+        tri();
+    }
+    for (int i = 0; i < 6; i++) {
+        Target &s = i ? bloom[i - 1] : scene;
+        full(pDown, bloom[i]);
+        glBindTexture(GL_TEXTURE_2D, s.color);
+        gxUniform1i(pDown.u("uTex"), 0);
+        gxUniform2f(pDown.u("uPx"), 1.f / s.w, 1.f / s.h);
+        gxUniform1f(pDown.u("uCut"), i ? 0 : 1.1f);
+        tri();
+    }
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    for (int i = 5; i > 0; i--) {
+        full(pUp, bloom[i - 1]);
+        glBindTexture(GL_TEXTURE_2D, bloom[i].color);
+        gxUniform1i(pUp.u("uTex"), 0);
+        gxUniform2f(pUp.u("uPx"), 1.f / bloom[i].w, 1.f / bloom[i].h);
+        tri();
+    }
+    glDisable(GL_BLEND);
+    full(pGrade, ldr);
+    glBindTexture(GL_TEXTURE_2D, scene.color);
+    bindTex(6, GL_TEXTURE_2D, bloom[0].color);
+    bindTex(7, GL_TEXTURE_2D, vol.color);
+    gxUniform1i(pGrade.u("uTex"), 0);
+    gxUniform1i(pGrade.u("uBloom"), 6);
+    gxUniform1i(pGrade.u("uVol"), 7);
+    gxUniform1f(pGrade.u("uHasVol"), dv);
+    gxUniform2f(pGrade.u("uPx"), 1.f / vol.w, 1.f / vol.h);
+    gxUniform1f(pGrade.u("uTime"), std::fmod(time, 10.f));
+    float dusk = (1 - L.night) * (1 - L.day);
+    gxUniform3f(pGrade.u("uGrade"), L.night, clampf(dusk * 3, 0, 1), rain);
+    tri();
+    gxBindFramebuffer(FB, 0);
+    glViewport(0, 0, w, h);
+    gxUseProgram(pFxaa.id);
+    glBindTexture(GL_TEXTURE_2D, ldr.color);
+    gxUniform1i(pFxaa.u("uTex"), 0);
+    gxUniform2f(pFxaa.u("uPx"), 1.f / ldr.w, 1.f / ldr.h);
+    tri();
+    gxUseProgram(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDepthMask(1);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    modern = false;
+}
+#endif

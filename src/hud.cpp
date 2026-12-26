@@ -207,9 +207,11 @@ static void controls(float x, float y, float s) {
                                  {"Left click or F", "Fire the stunner"},
                                  {"H", "Horn"},
                                  {"M", "City map"},
-                                 {"T", "Skip ahead two hours"},
+                                 {"R / V", "Radio / sound on or off"},
+                                  {"G", "Graphics quality"},
+                                  {"T", "Skip ahead two hours"},
                                  {"P or Esc", "Pause"}};
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 12; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
@@ -364,7 +366,7 @@ void drawHud(int w, int h, bool bigMap) {
         text(W / 2, 80, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
-        rect(W - 474, H - 446, 458, 284, V3(.04f, .07f, .09f), .72f);
+        rect(W - 474, H - 496, 458, 334, V3(.04f, .07f, .09f), .72f);
         controls(W - 330, H - 190, 12.5f);
     }
     glDisable(GL_LINE_SMOOTH);

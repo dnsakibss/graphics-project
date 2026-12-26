@@ -1,4 +1,5 @@
 #include "game.h"
+#include "sound.h"
 Game G;
 Rng rng(20261);
 static Input prevIn;
@@ -17,6 +18,12 @@ static void sparks(V3 p, int n) {
     for (int i = 0; i < n; i++)
         puff(p, V3(rng.range(-5, 5), rng.range(1, 5), rng.range(-5, 5)), rng.range(.2f, .5f), .09f, 0,
              V3(1, .75f, .35f), true);
+}
+static void sfxAt(Sfx s, float x, float z, float vol) {  // quieter with distance, panned by direction
+    float dx = x - G.pl.x, dz = z - G.pl.z, d = std::sqrt(dx * dx + dz * dz);
+    if (d > 90) return;
+    V3 r = rightOf(G.camYaw);
+    soundPlay(s, vol / (1 + d * .09f), d < 1 ? 0 : (dx * r.x + dz * r.z) / d * .7f);
 }
 static void say(const char *who, const char *text, float t = 6) {
     G.sayWho = who;
@@ -146,6 +153,7 @@ static void carPhysics(Car &c, float dt) {
     c.y += c.vy * dt;
     if (c.y <= ng) {
         if (c.vy < -7) {
+            sfxAt(S_CRASH, c.x, c.z, .6f);
             c.health -= (-c.vy - 7) * 1.6f;
             sparks(V3(c.x, ng + .2f, c.z), 6);
             if (c.ai == AI_PLAYER) G.shake = .4f;
@@ -178,6 +186,7 @@ static void carPhysics(Car &c, float dt) {
         c.vz *= .97f;
         c.spin += clampf((f.x * n.z - f.z * n.x) * e * vn * .07f, -2, 2);
         if (vn < -5) {
+            sfxAt(S_CRASH, c.x, c.z, -vn * .07f);
             c.health -= (-vn - 5) * (c.ai == AI_PLAYER ? 1.f : 1.5f);
             sparks(V3(px - n.x, c.y + .6f, pz - n.z), 8);
             if (c.ai == AI_PLAYER) G.shake = std::min(.8f, -vn * .035f);
@@ -236,6 +245,7 @@ static void carPairs() {
                     a.spin += clampf((fa.x * nz - fa.z * nx) * p * J * wa * .10f, -1.5f, 1.5f);
                     b.spin -= clampf((fb.x * nz - fb.z * nx) * q * J * wb * .10f, -1.5f, 1.5f);
                     if (rv < -4) {
+                        sfxAt(S_CRASH, a.x, a.z, -rv * .08f);
                         float dm = (-rv - 4) * 1.5f;
                         a.health -= dm * wa * 1.6f * (a.ai == AI_PATROL || a.ai == AI_PLAYER ? .5f : 1);
                         b.health -= dm * wb * 1.6f * (b.ai == AI_PATROL || b.ai == AI_PLAYER ? .5f : 1);
@@ -519,6 +529,7 @@ static void pedNext(Ped &p) {
     p.state = PED_WAIT;
 }
 static void knock(Ped &p, float vx, float vz, float up) {
+    if (p.state != PED_DOWN) sfxAt(S_THUD, p.x, p.z, .9f);
     if (p.state == PED_DOWN && p.fall > .5f) return;
     p.state = PED_DOWN;
     p.timer = 5;
@@ -872,6 +883,7 @@ static void enterStep() {
 static void failMission(const char *why) {
     if (G.step < 0) return;
     banner("JOB FAILED", why, false);
+    soundPlay(S_LOSE_JINGLE);
     G.step = -1;
     G.missionTimer = -1;
     gig = false;
@@ -879,6 +891,7 @@ static void failMission(const char *why) {
     depotGoal();
 }
 static void nextStep() {
+    soundPlay(!gig && G.step + 1 < (int)MISSIONS[G.mission].steps.size() ? S_CASH : S_WIN);
     G.step++;
     if (!gig && G.step < (int)MISSIONS[G.mission].steps.size()) {
         if (G.step > 0) notify("Objective complete");
@@ -993,6 +1006,7 @@ static void updateMission(float dt) {
 
 // ---------- player ----------
 static void leaveCar() {
+    soundPlay(S_DOOR);
     Player &p = G.pl;
     if (p.car < 0) return;
     Car &c = G.cars[p.car];
@@ -1016,6 +1030,7 @@ static void leaveCar() {
     p.car = -1;
 }
 static void takeCar(int i) {
+    soundPlay(S_DOOR);
     Car &c = G.cars[i];
     bool hadDriver = c.occupied;
     if (hadDriver) {
@@ -1068,6 +1083,7 @@ static void zap() {
         return;
     }
     p.energy -= 20;
+    soundPlay(S_ZAP, .8f);
     V3 o(p.x, p.y + 1.35f, p.z), dir = fwdOf(G.camYaw);
     if (p.car < 0) {
         p.yaw = G.camYaw;
@@ -1170,7 +1186,7 @@ static void updatePlayer(const Input &in, float dt) {
         p.stride = 0;
         if (in.horn && !prevIn.horn) {
             scare(c.x + std::sin(c.yaw) * 8, c.z + std::cos(c.yaw) * 8, 9);
-            notify("Honk!");
+            soundPlay(S_HORN);
         }
         if (use && c.speed() < 7) {
             leaveCar();
@@ -1207,6 +1223,7 @@ static void updatePlayer(const Input &in, float dt) {
             p.x += std::sin(a) * 6;
             p.z += std::cos(a) * 6;
             hurt(20);
+            soundPlay(S_SPLASH);
             notify("The sea keeps the car");
         }
         return;
@@ -1235,7 +1252,9 @@ static void updatePlayer(const Input &in, float dt) {
         p.vy = 0;
     }
     p.stride += (clampf(sp / 5.2f + (sp > 0 ? .15f : 0), 0, 1.35f) - p.stride) * std::min(1.f, 10 * dt);
+    float before = std::sin(p.phase);
     p.phase = std::fmod(p.phase + (sp > 0 ? 4.2f + sp * 1.25f : 0) * dt, 2 * PI);
+    if (sp > 0 && p.y <= gh + .05f && before * std::sin(p.phase) < 0) soundPlay(S_STEP, in.sprint ? .55f : .32f);
     pushOut(p.x, p.z, .38f, p.y + .3f, 0);
     if (isWater(p.x, p.z)) {
         p.x -= mv.x * sp * dt * 1.05f;
@@ -1382,6 +1401,7 @@ void updateGame(const Input &in, float dt) {
                 G.heat = 0;
                 G.evade = 0;
                 if (G.pl.car != G.missionCar && c.type != C_POLICE && c.type != C_TAXI) c.paint = PAINTS[rng.i(9)];
+                soundPlay(S_CASH);
                 notify("Resprayed and repaired, $100");
             }
         }

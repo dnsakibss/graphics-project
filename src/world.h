@@ -61,6 +61,8 @@ void drawSea(float t);
 void drawGround();
 void drawShadowsStatic(const View &v, V3 sun);  // flattened silhouettes for the stencil
 void drawBuildings(const View &v, float night);
+void drawDetails(const View &v);  // everything that is not an instanced box
+void drawSigns(const View &v, float night);
 void drawProps(const View &v, float t);
 void drawPropGlows(const View &v, float t, float night);
 void drawLampPools(const View &v, float night);

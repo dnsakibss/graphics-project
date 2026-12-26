@@ -1,20 +1,18 @@
 // Port Calder: an original open-world driving game in C++ and GLUT.
 #include "hud.h"
+#include "render.h"
+#include "sound.h"
 #include <cctype>
 #include <ctime>
 static int winW = 1280, winH = 720;
 static bool keys[256], special[256], mouseFire, bigMap, wantMouse = true, fullscreen, shiftHeld;
-static bool botMode, quiet;
+static bool botMode, quiet, shaders;
 static float camDist = 5, lookIdle = 9, fov = 62;
 static int lastMs, skipWarp;
 static View view;
 static V3 camPos;
 static bool haveCam;
 
-struct Light {
-    V3 sun, amb, sky, horizon, dir;
-    float night, day;
-};
 static Light lightNow() {
     Light L;
     float h = G.clock, el = std::sin((h - 6) / 12 * PI);
@@ -114,6 +112,8 @@ static void drawSky(const Light &L) {
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_LIGHTING);
     glDisable(GL_FOG);
+    fx(1, false);
+    useTex(0);
     glPushMatrix();
     glTranslatef(view.eye.x, 0, view.eye.z);
     static const float hs[6] = {-60, 0, 130, 420, 1000, 1700}, ms[6] = {0, 0, .28f, .62f, .9f, 1};
@@ -135,6 +135,7 @@ static void drawSky(const Light &L) {
         glEnd();
     }
     glEnable(GL_BLEND);
+    fx(1.6f, false);
     if (L.night > .05f) {
         Rng g(42);
         glPointSize(1.8f);
@@ -146,15 +147,17 @@ static void drawSky(const Light &L) {
         }
         glEnd();
     }
-    glEnable(GL_TEXTURE_2D);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-    glBindTexture(GL_TEXTURE_2D, tex[T_GLOW]);
+    useTex(tex[T_GLOW]);
     V3 sp = V3(-view.eye.x * 0, 0, 0) + sd * 1500;
     sp.y += 20;
     glBegin(GL_QUADS);
     float cl = 1 - G.rain;
+    glEnd();
+    fx(sunUp() ? 5.f : 2.f, false);
+    glBegin(GL_QUADS);
     if (sunUp()) {
-        billboard(sp, 420, L.sun, .40f * cl, view.right, view.up);
+        billboard(sp, 420, L.sun, (modern ? .10f : .40f) * cl, view.right, view.up);
         billboard(sp, 95, V3(1, .96f, .84f), cl, view.right, view.up);
         billboard(sp, 60, V3(1, 1, .95f), cl, view.right, view.up);
     } else {
@@ -164,7 +167,8 @@ static void drawSky(const Light &L) {
     }
     glEnd();
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glBindTexture(GL_TEXTURE_2D, tex[T_CLOUD]);
+    fx(1, false);
+    useTex(tex[T_CLOUD]);
     V3 cc = mix(mix(V3(.12f, .15f, .24f), V3(1, 1, 1), L.day), L.horizon, .35f);
     float o = G.time * .0012f;
     glBegin(GL_QUADS);
@@ -180,7 +184,7 @@ static void drawSky(const Light &L) {
                 glVertex3f(x * S, 330 * (1 - d * d * .45f), z * S);
             }
     glEnd();
-    glDisable(GL_TEXTURE_2D);
+    useTex(0);
     drawBackdrop(L.horizon, L.sky);
     glPopMatrix();
     glDisable(GL_BLEND);
@@ -196,7 +200,7 @@ static void placePed(const Ped &p) {
     glRotatef(deg(p.yaw), 0, 1, 0);
     glRotatef(-88 * p.fall, 1, 0, 0);
 }
-static void drawActors(bool shadow) {
+static void drawActors(bool shadow, const View &view) {
     for (const Car &c : G.cars) {
         if (!c.active || !visible(view, c.x, c.z, 4)) continue;
         float d = dist2d(c.x, c.z, view.eye.x, view.eye.z);
@@ -204,6 +208,7 @@ static void drawActors(bool shadow) {
         glPushMatrix();
         placeCar(c);
         V3 pc = c.health <= 0 ? V3(.10f, .10f, .10f) : c.paint;
+        lit(true);
         drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel);
         if (!shadow && c.occupied && d < 60 && c.type != C_VAN) {
             const CarSpec &s = SPEC[c.type];
@@ -216,6 +221,7 @@ static void drawActors(bool shadow) {
         }
         glPopMatrix();
     }
+    lit(true);
     for (const Ped &p : G.peds) {
         if (!p.active || !visible(view, p.x, p.z, 2)) continue;
         float d = dist2d(p.x, p.z, view.eye.x, view.eye.z);
@@ -250,7 +256,7 @@ static void drawShadows(const Light &L) {
     float m[16] = {1, 0, 0, 0, s.x, 0, s.z, 0, 0, 0, 1, 0, 0, .15f, 0, 1};
     glPushMatrix();
     glMultMatrixf(m);
-    drawActors(true);
+    drawActors(true, view);
     glPopMatrix();
     glColorMask(1, 1, 1, 1);
     glStencilFunc(GL_EQUAL, 1, 255);
@@ -293,8 +299,7 @@ static void drawGroundLight(const Light &L) {
     float black[4] = {0, 0, 0, 1}, fog[4];
     glGetFloatv(GL_FOG_COLOR, fog);
     glFogfv(GL_FOG_COLOR, black);
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, tex[T_GLOW]);
+    useTex(tex[T_GLOW]);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     if (L.night > .03f) drawLampPools(view, L.night);
     glBegin(GL_QUADS);
@@ -328,21 +333,23 @@ static void drawGroundLight(const Light &L) {
     }
     glFogfv(GL_FOG_COLOR, fog);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_TEXTURE_2D);
+    useTex(0);
 }
 static void drawTransparent(const Light &L) {
     glDisable(GL_LIGHTING);
     glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(0);
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, tex[T_SMOKE]);
+    fx(1, true);
+    useTex(tex[T_SMOKE]);
     glBegin(GL_QUADS);
     for (const Particle &p : G.parts)
         if (!p.add) billboard(p.p, p.size, p.color * (.45f + .55f * L.day), .55f * p.life / p.max, view.right, view.up);
     glEnd();
     glDisable(GL_FOG);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-    glBindTexture(GL_TEXTURE_2D, tex[T_GLOW]);
+    useTex(tex[T_GLOW]);
+    fx(modern ? 2.6f : 1, true);
     drawPropGlows(view, G.time, L.night);
     glBegin(GL_QUADS);
     for (const Particle &p : G.parts)
@@ -368,7 +375,7 @@ static void drawTransparent(const Light &L) {
         }
     }
     glEnd();
-    glDisable(GL_TEXTURE_2D);
+    useTex(0);
     if (G.goal.on && G.mode == M_PLAY) {
         V3 p = G.goal.pos;
         float d = dist2d(p.x, p.z, view.eye.x, view.eye.z), w = 1.1f + d * .004f,
@@ -386,6 +393,7 @@ static void drawTransparent(const Light &L) {
             glEnd();
         }
     }
+    fx(9, true);
     for (const Bolt &b : G.bolts)
         for (int pass = 0; pass < 3; pass++) {
             glLineWidth(pass == 0 ? 7.f : 2.f);
@@ -402,6 +410,7 @@ static void drawTransparent(const Light &L) {
             glEnd();
         }
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    fx(1, false);
     if (G.rain > .03f) {
         glLineWidth(1);
         glBegin(GL_LINES);
@@ -423,8 +432,71 @@ static void drawTransparent(const Light &L) {
     glDepthMask(1);
     glDisable(GL_BLEND);
 }
+// ---------- passes for the shader renderer ----------
+static void drawSkids() {
+    glBegin(GL_QUADS);
+    for (const Skid &s : G.skids) {
+        glColor4f(.04f, .04f, .05f, .55f * clampf(s.t / 6, 0, 1));
+        const V3 *v = &s.a;
+        for (int i = 0; i < 4; i++) glVertex3f(v[i].x, .02f, v[i].z);
+    }
+    glEnd();
+}
+static void passGround(const Light &L) {
+    glDisable(GL_BLEND);
+    drawSea(G.time);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    lit(false);
+    drawGround();
+    glEnable(GL_BLEND);
+    glDepthMask(0);
+    fx(1, true);
+    useTex(0);
+    drawSkids();
+    fx(.42f, true);
+    drawGroundLight(L);
+}
+static void passSolids(const View &v, bool shadow) {
+    lit(false);
+    drawDetails(v);
+    lit(true);
+    drawProps(v, G.time);
+    drawActors(shadow, v);
+}
+static void passGlows(const Light &L) {
+    useTex(0);
+    drawSigns(view, L.night);
+    drawTransparent(L);
+}
+static void queueLights(const Light &L) {
+    if (L.night > .05f) {
+        for (const Prop &p : lamps) {
+            if (p.fall > 0 || dist2d(p.x, p.z, view.eye.x, view.eye.z) > 110) continue;
+            V3 f = fwdOf(p.yaw);
+            pointLight(V3(p.x + f.x * 1.75f, 6.1f, p.z + f.z * 1.75f), 24, V3(1, .74f, .42f), 2.6f * L.night);
+        }
+        for (const Car &c : G.cars) {
+            if (!c.active || !c.occupied || c.health <= 0 || c.stall > 0) continue;
+            if (dist2d(c.x, c.z, view.eye.x, view.eye.z) > 70) continue;
+            V3 f = fwdOf(c.yaw);
+            pointLight(V3(c.x + f.x * 4.5f, .9f, c.z + f.z * 4.5f), 14, V3(1, .93f, .78f), 1.3f * L.night);
+        }
+    }
+    if (G.heat > 0)
+        for (const Car &c : G.cars)
+            if (c.active && c.ai == AI_PATROL && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 80) {
+                bool k = std::fmod(G.time, .44f) < .22f;
+                pointLight(V3(c.x, c.y + 2, c.z), 20, k ? V3(1, .45f, .08f) : V3(.1f, .8f, .95f), .8f);
+            }
+}
 static void renderWorld() {
     Light L = lightNow();
+    if (quality != Q_CLASSIC) {
+        queueLights(L);
+        ScenePasses p = {drawSky, passGround, passSolids, passGlows};
+        renderModern(L, view, G.mode == M_TITLE ? 50 : fov, winW, winH, G.time, G.rain, p);
+        if (quality != Q_CLASSIC) return;
+    }
     glViewport(0, 0, winW, winH);
     glClearColor(L.horizon.x, L.horizon.y, L.horizon.z, 1);
     glDepthMask(1);
@@ -465,13 +537,7 @@ static void renderWorld() {
     glDisable(GL_LIGHTING);
     glDepthMask(0);
     glEnable(GL_BLEND);
-    glBegin(GL_QUADS);
-    for (const Skid &s : G.skids) {
-        glColor4f(.04f, .04f, .05f, .55f * clampf(s.t / 6, 0, 1));
-        const V3 *v = &s.a;
-        for (int i = 0; i < 4; i++) glVertex3f(v[i].x, .02f, v[i].z);
-    }
-    glEnd();
+    drawSkids();
     drawShadows(L);
     drawGroundLight(L);
     glDisable(GL_BLEND);
@@ -480,11 +546,67 @@ static void renderWorld() {
     glEnable(GL_LIGHTING);
     drawBuildings(view, L.night);
     drawProps(view, G.time);
-    drawActors(false);
+    drawActors(false, view);
     drawTransparent(L);
+}
+static void updateSound() {
+    SoundScene s;
+    std::memset(&s, 0, sizeof s);
+    const Player &p = G.pl;
+    s.paused = G.mode == M_PAUSE || G.mode == M_TITLE || bigMap;
+    s.driving = p.car >= 0;
+    if (s.driving) {
+        const Car &c = G.cars[p.car];
+        float v = std::fabs(c.fwdSpeed()), g = v / 11;  // a gearbox: revs climb, then drop at each change
+        int gear = std::min((int)g, 4);
+        s.engine = c.type;
+        s.speed = c.speed();
+        s.throttle = c.stall > 0 ? 0 : std::fabs(c.throttle);
+        s.rpm = c.stall > 0 || c.health <= 0
+                    ? 0
+                    : clampf(.12f + (g - gear) * (gear ? .45f : .7f) + (gear ? .28f : 0) + .08f * s.throttle, 0, 1.1f);
+        V3 r = rightOf(c.yaw);
+        s.skid = c.y < .2f ? clampf((std::fabs(c.vx * r.x + c.vz * r.z) - 2.5f) / 6, 0, 1) : 0;
+    }
+    float nearest = 999;
+    for (const Car &c : G.cars) {
+        if (!c.active) continue;
+        float d = dist2d(c.x, c.z, p.x, p.z);
+        if (c.ai == AI_PATROL && G.heat > 0 && c.health > 0) nearest = std::min(nearest, d);
+        if (c.ai == AI_TRAFFIC && d < 60) s.traffic += (1 - d / 60) * clampf(c.speed() / 12, 0, 1) * .35f;
+    }
+    s.traffic = std::min(1.f, s.traffic);
+    s.siren = nearest < 200 ? 1 / (1 + nearest * .05f) : 0;
+    s.rain = G.rain;
+    float edge = std::max(std::max(-p.x, p.x - CITY), std::max(-p.z, p.z - CITY));
+    s.sea = smooth(-90, 55, edge);
+    s.night = lightNow().night;
+    soundScene(s);
+}
+// Steps the graphics down once if the computer can't keep up. G changes it back.
+static void watchSpeed() {
+    static int since = 0, frames = 0;
+    static bool done = false;
+    int now = glutGet(GLUT_ELAPSED_TIME);
+    if (done || quality == Q_CLASSIC || G.mode != M_PLAY || now - since > 1000 * 20) {
+        since = now;
+        frames = 0;
+        return;
+    }
+    frames++;
+    if (now - since < 4000) return;
+    float fps = frames * 1000.f / (now - since);
+    since = now;
+    frames = 0;
+    if (fps > 24) return;
+    quality = quality == Q_FULL ? Q_FAST : Q_CLASSIC;
+    if (quality == Q_CLASSIC) done = true;
+    G.note = quality == Q_FAST ? "Graphics set to fast. G changes it" : "Graphics set to classic. G changes it";
+    G.noteTime = 5;
 }
 static void display() {
     if (botMode && quiet) return;
+    watchSpeed();
     renderWorld();
     drawHud(winW, winH, bigMap);
     glutSwapBuffers();
@@ -502,6 +624,7 @@ static void applyCursor() {
     }
 }
 static void saveAndQuit() {
+    soundClose();
     std::exit(0);
 }
 static void keyDown(unsigned char k, int, int) {
@@ -543,6 +666,22 @@ static void keyDown(unsigned char k, int, int) {
     if (k == 'm') {
         bigMap = !bigMap;
         applyCursor();
+    }
+    if (k == 'g' && shaders) {
+        quality = (Quality)((quality + 1) % 3);
+        static const char *NAMES[] = {"Graphics: full", "Graphics: fast", "Graphics: classic"};
+        G.note = NAMES[quality];
+        G.noteTime = 3;
+    }
+    if (k == 'r' && G.pl.car >= 0) {
+        radioNext();
+        G.note = radioName();
+        G.noteTime = 3;
+    }
+    if (k == 'v') {
+        soundMute(!soundMuted());
+        G.note = soundMuted() ? "Sound off" : "Sound on";
+        G.noteTime = 2;
     }
     if (k == 't') G.clock = std::fmod(G.clock + 2, 24.f);
 }
@@ -606,6 +745,7 @@ static void tick(int) {
     int n = std::max(1, (int)std::ceil(dt / .0168f));
     for (int i = 0; i < n; i++) step(dt / n);
     updateCamera(dt);
+    updateSound();
     glutPostRedisplay();
     glutTimerFunc(12, tick, 0);
 }
@@ -680,7 +820,8 @@ int main(int argc, char **argv) {
     glutInitWindowSize(winW, winH);
     glutCreateWindow("Port Calder");
     glEnable(GL_MULTISAMPLE);
-    const char *shot = 0, *scene = "walk";
+    const char *wav = 0, *shot = 0, *scene = "walk";
+    bool classic = false, fast = false;
     float hour = -1, px = -1, pz = 0, yaw = 9, secs = 4;
     bool bot = false, rain = false, map = false;
     for (int i = 1; i < argc; i++) {
@@ -688,9 +829,13 @@ int main(int argc, char **argv) {
         if (a == "--bot") bot = true;
         if (a == "--rain") rain = true;
         if (a == "--map") map = true;
+        if (a == "--classic") classic = true;
+        if (a == "--fast") fast = true;
         if (i + 1 < argc) {
             if (a == "--shot")
                 shot = argv[++i];
+            else if (a == "--wav")
+                wav = argv[++i];
             else if (a == "--scene")
                 scene = argv[++i];
             else if (a == "--hour")
@@ -708,6 +853,9 @@ int main(int argc, char **argv) {
     glClear(GL_COLOR_BUFFER_BIT);
     initGfx();
     initWorld();
+    shaders = !bot && initRenderer();
+    quality = !shaders || classic ? Q_CLASSIC : fast ? Q_FAST : Q_FULL;
+    glGetError();
     if (!bot && !shot) rng = Rng((unsigned)std::time(0) | 1);
     newGame();
     if (bot) {
@@ -736,6 +884,22 @@ int main(int argc, char **argv) {
         }
         bigMap = map;
         updateCamera(0);
+        if (wav) {  // --wav FILE writes what the player would hear
+            soundInit();
+            std::vector<short> out;
+            for (int i = 0; i < 60 * 12; i++) {
+                step(1 / 60.f);
+                updateSound();
+                short b[735 * 2];
+                soundRender(b, 735);
+                out.insert(out.end(), b, b + 735 * 2);
+            }
+            FILE *f = std::fopen(wav, "wb");
+            if (f) {
+                std::fwrite(&out[0], 2, out.size(), f);
+                std::fclose(f);
+            }
+        }
         for (int k = 0; k < 5; k++) renderWorld();
         int t0 = glutGet(GLUT_ELAPSED_TIME);
         renderWorld();
@@ -749,6 +913,7 @@ int main(int argc, char **argv) {
         G.pl.x = px;
         G.pl.z = pz;
     }
+    soundInit();
     glutDisplayFunc(display);
     glutReshapeFunc(reshape);
     glutKeyboardFunc(keyDown);

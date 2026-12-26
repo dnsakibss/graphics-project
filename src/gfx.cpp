@@ -1,4 +1,4 @@
-#include "gfx.h"
+#include "render.h"
 GLuint tex[T_COUNT];
 static GLuint carPaint[C_TYPES], carTrim[C_TYPES], wheelList, limbList, ballList, torsoList, treeList[3];
 
@@ -345,6 +345,7 @@ static void buildCar(int t) {
     }
     carPaint[t] = glGenLists(1);
     glNewList(carPaint[t], GL_COMPILE);
+    material(MAT_CARPAINT);
     glBegin(GL_QUADS);
     loft(body);
     // painted roof plate over the glass
@@ -372,9 +373,11 @@ static void buildCar(int t) {
 
     carTrim[t] = glGenLists(1);
     glNewList(carTrim[t], GL_COMPILE);
+    material(MAT_GLASS);
     glBegin(GL_QUADS);
     glColor3f(.13f, .19f, .24f);
     loft(cab);
+    material(MAT_PLAIN);
     glColor3f(.09f, .09f, .10f);
     box(-W * .90f, g - .06f, -L * .96f, W * .90f, g + .10f, L * .96f);
     box(-W * .5f, g + .14f, L * .97f, W * .5f, g + .26f, L + .015f);  // grille
@@ -444,6 +447,7 @@ void drawCarBody(int t, V3 paint, float steer, float roll) {
 static void buildWheel() {  // unit radius, axle along x, outer side +x
     wheelList = glGenLists(1);
     glNewList(wheelList, GL_COMPILE);
+    material(MAT_PLAIN);
     glBegin(GL_QUADS);
     const int N = 14;
     for (int i = 0; i < N; i++) {
@@ -526,6 +530,7 @@ static void limb(float r, float l) {
 // About 1.78 m tall. phase drives the walk cycle and stride sets how far the limbs swing.
 void drawPerson(const Look &l, float phase, float stride, float aim, bool sit) {
     float s = std::sin(phase);
+    material(MAT_CLOTH);
     glPushMatrix();
     glTranslatef(0, .90f + std::fabs(std::cos(phase)) * .035f * stride, 0);
     glRotatef(stride * 5, 1, 0, 0);
@@ -619,10 +624,12 @@ static void buildTrees() {
     for (int k = 0; k < 3; k++) {
         treeList[k] = glGenLists(1);
         glNewList(treeList[k], GL_COMPILE);
+        material(MAT_PLAIN);
         glBegin(GL_QUADS);
         if (k < 2) {
             glColor3f(.36f, .27f, .19f);
             cylinder(0, 0, 0, .20f, .12f, 3, 7);
+            material(MAT_LEAF);
             V3 c = k ? V3(.42f, .52f, .20f) : V3(.24f, .47f, .24f);
             leafBlob(V3(0, 4.3f, 0), 1.75f, g, c);
             leafBlob(V3(1.0f, 3.5f, .4f), 1.15f, g, c);
@@ -636,6 +643,7 @@ static void buildTrees() {
                 x += .05f * i * .5f;
             }
             V3 top(x, 7.6f, 0);
+            material(MAT_LEAF);
             for (int i = 0; i < 11; i++) {
                 float a = i * 2 * PI / 11 + g.range(-.1f, .1f), dr = g.range(.8f, 1.5f);
                 V3 d(std::cos(a), 0, std::sin(a)), s(-std::sin(a), 0, std::cos(a));

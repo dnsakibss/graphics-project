@@ -1,4 +1,4 @@
-#include "world.h"
+#include "render.h"
 std::vector<Box3> solids;
 std::vector<Building> buildings;
 std::vector<Prop> trees, lamps;
@@ -8,8 +8,8 @@ std::vector<Spot> spots;
 static const float GMIN = -110, GS = 20;
 static const int GN = 45;
 static std::vector<int> grid[GN][GN];
-static GLuint groundList, backList, wallList[N][N], litList[N][N], detailList[N][N], lampList, rampList, signalList,
-    worksList, bladeList;
+static GLuint groundPbr, groundList, backList, wallList[N][N], litList[N][N], detailList[N][N], lampList, rampList,
+    signalList, worksList, bladeList;
 struct Sign {
     float x, y, z, yaw, size;
     const char *text;
@@ -178,6 +178,79 @@ static void emitBuilding(const Building &b, bool lit) {
     }
     glEnd();
 }
+// Procedural instancing: each building becomes a few wall cubes plus hundreds of small ones
+// (sills, frames, balconies, air conditioners, ledges), all drawn from the same cube.
+static void put(std::vector<Inst> &v, float x, float y, float z, float sx, float sy, float sz, int mat, V3 c,
+                float seed) {
+    Inst i = {x, y, z, 0, sx, sy, sz, (float)mat, c.x, c.y, c.z, seed};
+    v.push_back(i);
+}
+static void instanceBuilding(const Building &b, std::vector<Inst> &base, std::vector<Inst> &det, Rng &g) {
+    float cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, W = b.x1 - b.x0, D = b.z1 - b.z0, y = b.y0, seed = g.f();
+    V3 trim = mix(b.tint, V3(.80f, .78f, .74f), .5f);
+    if (b.shop) {
+        put(base, cx, y, cz, W, 4.4f, D, MAT_FACADE + 5, b.tint * .8f, seed);
+        y += 4.4f;
+        put(base, cx, y - .15f, cz, W + .5f, .3f, D + .5f, MAT_CONCRETE, trim, seed);
+    }
+    put(base, cx, y, cz, W, b.y1 - y, D, MAT_FACADE + b.style, b.tint, seed);
+    if (b.style > 3) {
+        for (int s = -1; s <= 1; s += 2)
+            for (float a = -D / 2 + 2; a < D / 2; a += 5)
+                put(det, cx + s * (W / 2 + .1f), y, cz + a, .3f, b.y1 - y, .35f, MAT_RUST, b.tint * .7f, g.f());
+        return;
+    }
+    put(base, cx, b.y1 - .5f, cz, W + .7f, .55f, D + .7f, MAT_CONCRETE, trim, seed);
+    int fl = (int)std::max(1.f, std::floor((b.y1 - y) / 3.4f + .5f));
+    float fh = (b.y1 - y) / fl;
+    if (b.style == 1 || b.style == 3)
+        for (int f = 1; f < fl; f++)
+            put(b.style == 3 ? base : det, cx, y + f * fh - .12f, cz, W + .3f, .2f, D + .3f, MAT_CONCRETE, trim * .95f,
+                seed);
+    static const float WX[4][4] = {
+        {.05f, .95f, .10f, .97f}, {.22f, .78f, .24f, .80f}, {.28f, .72f, .22f, .82f}, {0, 1, 0, 1}};
+    for (int side = 0; side < 4; side++) {
+        bool xf = side > 1;
+        float w = xf ? D : W, s = side & 1 ? 1.f : -1.f;
+        int nb = (int)std::max(1.f, std::floor(w / 3.2f + .5f));
+        float cw = w / nb;
+        auto at = [&](std::vector<Inst> &v, float a, float yy, float wide, float tall, float deep, float out, int m,
+                      V3 c) {
+            float o = (xf ? W : D) / 2 + out;
+            if (xf)
+                put(v, cx + s * o, yy, cz + a, deep, tall, wide, m, c, g.f());
+            else
+                put(v, cx + a, yy, cz + s * o, wide, tall, deep, m, c, g.f());
+        };
+        if (b.style == 0) {  // fins on the glass towers
+            for (int i = 0; i <= nb; i += 2)
+                at(det, -w / 2 + i * cw, y, .16f, b.y1 - y, .35f, .12f, MAT_CHROME, V3(.62f, .66f, .70f));
+            continue;
+        }
+        if (b.style == 3) continue;
+        const float *r = WX[b.style];
+        float ww = (r[1] - r[0]) * cw, wh = (r[3] - r[2]) * fh;
+        for (int f = 0; f < fl; f++)
+            for (int i = 0; i < nb; i++) {
+                float a = -w / 2 + (i + .5f) * cw, y0 = y + (f + r[2]) * fh, k = g.f();
+                at(det, a, y0 - .14f, ww + .34f, .14f, .30f, .08f, MAT_CONCRETE, trim);
+                at(det, a, y0 + wh, ww + .30f, .18f, .16f, .03f, MAT_CONCRETE, trim * .92f);
+                for (int q = -1; q <= 1; q += 2)
+                    at(det, a + q * (ww / 2 + .05f), y0, .10f, wh, .12f, .02f, MAT_CONCRETE, trim);
+                if (k < .16f) {  // air conditioner with a rusty bracket
+                    at(det, a + .2f, y0 - .72f, .85f, .55f, .42f, .24f, MAT_RUST, V3(.86f, .86f, .82f));
+                } else if (k > .84f && b.style == 2) {  // balcony
+                    at(det, a, y0 - .5f, cw * .9f, .14f, 1.1f, .55f, MAT_CONCRETE, trim);
+                    for (int q = 0; q < 7; q++)
+                        at(det, a + (q - 3) * cw * .145f, y0 - .36f, .04f, .85f, .04f, 1.05f, MAT_RUST,
+                           V3(.22f, .24f, .26f));
+                    at(det, a, y0 + .49f, cw * .9f, .06f, .07f, 1.05f, MAT_RUST, V3(.22f, .24f, .26f));
+                }
+            }
+        if (b.style == 2)
+            at(det, w / 2 - .4f, y, .16f, b.y1 - y, .16f, .09f, MAT_RUST, V3(.42f, .40f, .38f));  // drainpipe
+    }
+}
 static void sign(int bx, int bz, float x, float y, float z, float yaw, float size, const char *t, V3 c) {
     Sign s = {x, y, z, yaw, size, t, c};
     signs[bx][bz].push_back(s);
@@ -237,10 +310,12 @@ static void house(float cx, float cz, float yaw, Rng &g) {
         quadOut(Q(a1, y0, b0), Q(a1, y0, b1), Q(a1, y1, b1), Q(a1, y1, b0), in);
         quadOut(Q(a0, y1, b0), Q(a1, y1, b0), Q(a1, y1, b1), Q(a0, y1, b1), in);
     };
+    material(MAT_PLASTER);
     col(wall);
     obox(-hw, 0, -hd, hw, h, hd);
     V3 in = Q(0, h, 0);
     float e = .6f, rh = 2.3f;
+    material(MAT_PLAIN);
     col(roof);
     for (int k = -1; k <= 1; k += 2)
         quadOut(Q(-hw - e, h - .2f, k * (hd + e)), Q(hw + e, h - .2f, k * (hd + e)), Q(hw + e, h + rh, 0),
@@ -271,6 +346,7 @@ static void house(float cx, float cz, float yaw, Rng &g) {
     addSolid(cx - ex, cz - ez, cx + ex, cz + ez, h);
 }
 static void container(float x, float y, float z, V3 c) {
+    material(MAT_RUST);
     col(c);
     box(x, y, z, x + 2.4f, y + 2.5f, z + 9);
     col(c, .7f);
@@ -287,6 +363,7 @@ static void buildBlock(int bx, int bz) {
     Zone zn = zoneOf(bx, bz);
     size_t first = buildings.size();
     glNewList(detailList[bx][bz], GL_COMPILE);
+    material(MAT_CONCRETE);
     glBegin(GL_QUADS);
     static const V3 TINT[] = {V3(1, .98f, .94f),    V3(.88f, .93f, 1),    V3(1, .90f, .80f),
                               V3(.92f, .96f, .90f), V3(.98f, .86f, .82f), V3(.80f, .84f, .90f)};
@@ -469,6 +546,10 @@ static void buildBlock(int bx, int bz) {
         for (size_t i = first; i < buildings.size(); i++) emitBuilding(buildings[i], lit != 0);
         glEndList();
     }
+    std::vector<Inst> base, det;
+    Rng ig(500 + bx * 31 + bz * 7);
+    for (size_t i = first; i < buildings.size(); i++) instanceBuilding(buildings[i], base, det, ig);
+    addBatch(base, det, X + S / 2, Z + S / 2, 46);
     // street furniture
     if (zn != Z_WORKS)
         for (int s = 0; s < 4; s++)
@@ -508,20 +589,28 @@ static void buildBlock(int bx, int bz) {
 }
 
 // ---------- ground ----------
-static void flat(float x0, float z0, float x1, float z1, float s, float y = 0) {
-    glNormal3f(0, 1, 0);
-    glTexCoord2f(x0 / s, z0 / s);
-    glVertex3f(x0, y, z0);
-    glTexCoord2f(x0 / s, z1 / s);
-    glVertex3f(x0, y, z1);
-    glTexCoord2f(x1 / s, z1 / s);
-    glVertex3f(x1, y, z1);
-    glTexCoord2f(x1 / s, z0 / s);
-    glVertex3f(x1, y, z0);
+static int flatMat = -1;  // -1 writes real texture coordinates, otherwise a material number
+static void groundMat(int m, Tex t) {
+    if (flatMat >= 0) {
+        flatMat = m;
+        material(m);
+    } else
+        glBindTexture(GL_TEXTURE_2D, tex[t]);
 }
-static void buildGround() {
-    groundList = glGenLists(1);
-    glNewList(groundList, GL_COMPILE);
+static void flat(float x0, float z0, float x1, float z1, float s, float y = 0) {
+    float c[4][2] = {{x0, z0}, {x0, z1}, {x1, z1}, {x1, z0}};
+    glNormal3f(0, 1, 0);
+    for (int i = 0; i < 4; i++) {
+        if (flatMat < 0) glTexCoord2f(c[i][0] / s, c[i][1] / s);
+        glVertex3f(c[i][0], y, c[i][1]);
+    }
+}
+static void buildGround(bool pbr) {
+    GLuint &list = pbr ? groundPbr : groundList;
+    list = glGenLists(1);
+    flatMat = pbr ? 0 : -1;
+    glNewList(list, GL_COMPILE);
+    material(MAT_PLAIN);
     glEnable(GL_TEXTURE_2D);
     const int R = 180;
     glDisable(GL_TEXTURE_2D);
@@ -547,35 +636,35 @@ static void buildGround() {
     glEnd();
     glDisable(GL_BLEND);
     glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, tex[T_SAND]);
+    groundMat(MAT_SAND, T_SAND);
     glBegin(GL_TRIANGLES);
     glNormal3f(0, 1, 0);
     for (int i = 0; i < R; i++) {
         V3 p = shorePoint(i * 2 * PI / R, 0), q = shorePoint((i + 1) * 2 * PI / R, 0);
         glColor3f(.74f, .68f, .56f);
-        glTexCoord2f(p.x / 14, p.z / 14);
+        if (!pbr) glTexCoord2f(p.x / 14, p.z / 14);
         glVertex3f(p.x, 0, p.z);
-        glTexCoord2f(q.x / 14, q.z / 14);
+        if (!pbr) glTexCoord2f(q.x / 14, q.z / 14);
         glVertex3f(q.x, 0, q.z);
         glColor3f(1.25f, 1.25f, 1.25f);
-        glTexCoord2f(CITY / 28, CITY / 28);
+        if (!pbr) glTexCoord2f(CITY / 28, CITY / 28);
         glVertex3f(CITY / 2, 0, CITY / 2);
     }
     glEnd();
     glColor3f(1, 1, 1);
-    glBindTexture(GL_TEXTURE_2D, tex[T_GRASS]);
+    groundMat(MAT_GRASS, T_GRASS);
     glBegin(GL_QUADS);
     flat(-26, -26, CITY + 26, CITY + 26, 12);
     glEnd();
-    glBindTexture(GL_TEXTURE_2D, tex[T_CONCRETE]);
+    groundMat(MAT_CONCRETE, T_CONCRETE);
     glBegin(GL_QUADS);
     flat(CITY, 20, CITY + 47, CITY - 20, 8);
     glEnd();
-    glBindTexture(GL_TEXTURE_2D, tex[T_PAVE]);
+    groundMat(MAT_PAVE, T_PAVE);
     glBegin(GL_QUADS);
     flat(-12, -12, CITY + 12, CITY + 12, 5);
     glEnd();
-    glBindTexture(GL_TEXTURE_2D, tex[T_ASPHALT]);
+    groundMat(MAT_ASPHALT, T_ASPHALT);
     glColor3f(1.1f, 1.1f, 1.1f);
     glBegin(GL_QUADS);
     for (int i = 0; i <= N; i++) {
@@ -587,6 +676,7 @@ static void buildGround() {
     }
     glEnd();
     glDisable(GL_TEXTURE_2D);
+    if (pbr) groundMat(MAT_ROADPAINT, T_ASPHALT);
     glBegin(GL_QUADS);  // lane paint
     for (int i = 0; i <= N; i++)
         for (int j = 0; j < N; j++)
@@ -621,17 +711,19 @@ static void buildGround() {
             Zone zn = zoneOf(bx, bz);
             glDisable(GL_TEXTURE_2D);
             glColor3f(.60f, .60f, .58f);
+            if (pbr) groundMat(MAT_CONCRETE, T_CONCRETE);
             glBegin(GL_QUADS);
             box(x, 0, z, x + w, .15f, z + w);
             glEnd();
             glEnable(GL_TEXTURE_2D);
             glColor3f(1, 1, 1);
-            glBindTexture(GL_TEXTURE_2D, tex[T_PAVE]);
+            groundMat(MAT_PAVE, T_PAVE);
             glBegin(GL_QUADS);
             flat(x + .25f, z + .25f, x + w - .25f, z + w - .25f, 5, .15f);
             glEnd();
             bool green = zn == Z_HOME || zn == Z_PARK;
-            glBindTexture(GL_TEXTURE_2D, tex[green ? T_GRASS : zn == Z_WORKS || zn == Z_GARAGE ? T_CONCRETE : T_PAVE]);
+            bool hard = zn == Z_WORKS || zn == Z_GARAGE;
+            groundMat(green ? MAT_GRASS : hard ? MAT_CONCRETE : MAT_PAVE, green ? T_GRASS : hard ? T_CONCRETE : T_PAVE);
             if (!green && zn != Z_WORKS && zn != Z_GARAGE) glColor3f(.86f, .85f, .84f);
             glBegin(GL_QUADS);
             flat(x + 4, z + 4, x + w - 4, z + w - 4, green ? 12 : 7, .15f);
@@ -639,7 +731,7 @@ static void buildGround() {
             glColor3f(1, 1, 1);
             if (zn == Z_PARK) {
                 float c = x + w / 2, d = z + w / 2;
-                glBindTexture(GL_TEXTURE_2D, tex[T_SAND]);
+                groundMat(MAT_SAND, T_SAND);
                 glColor3f(.86f, .84f, .82f);
                 glBegin(GL_QUADS);
                 flat(c - 2.5f, z + 4, c + 2.5f, z + w - 4, 9, .15f);
@@ -649,7 +741,7 @@ static void buildGround() {
                 glColor3f(1, 1, 1);
             }
             if (zn == Z_HOME) {
-                glBindTexture(GL_TEXTURE_2D, tex[T_CONCRETE]);
+                groundMat(MAT_CONCRETE, T_CONCRETE);
                 glBegin(GL_QUADS);
                 for (int i = 0; i < 3; i++) {
                     float dx = bx * P + 21.5f + i * 18.6f;
@@ -665,6 +757,7 @@ static void buildGround() {
 static void buildProps() {
     lampList = glGenLists(1);
     glNewList(lampList, GL_COMPILE);
+    material(MAT_PLAIN);
     glBegin(GL_QUADS);  // arm reaches along +z
     glColor3f(.23f, .27f, .30f);
     cylinder(0, 0, 0, .16f, .11f, .9f, 8);
@@ -672,11 +765,13 @@ static void buildProps() {
     box(-.05f, 6.4f, -.05f, .05f, 6.5f, 1.9f);
     box(-.16f, 6.34f, 1.3f, .16f, 6.5f, 2.2f);
     glColor3f(1, .93f, .75f);
+    material(MAT_LAMP);
     box(-.12f, 6.29f, 1.36f, .12f, 6.34f, 2.1f);
     glEnd();
     glEndList();
     signalList = glGenLists(1);
     glNewList(signalList, GL_COMPILE);
+    material(MAT_PLAIN);
     glBegin(GL_QUADS);
     glColor3f(.20f, .22f, .24f);
     cylinder(0, 0, 0, .10f, .08f, 5.4f, 7);
@@ -688,6 +783,7 @@ static void buildProps() {
     glEndList();
     rampList = glGenLists(1);
     glNewList(rampList, GL_COMPILE);
+    material(MAT_PLAIN);
     glBegin(GL_QUADS);
     for (const Ramp &r : ramps) {
         V3 f = fwdOf(r.yaw), s(f.z, 0, -f.x), o(r.x, 0, r.z);
@@ -712,6 +808,7 @@ static void buildProps() {
     glEndList();
     worksList = glGenLists(1);
     glNewList(worksList, GL_COMPILE);
+    material(MAT_RUST);
     glBegin(GL_QUADS);  // quay cranes and lighthouse
     for (int i = 0; i < 4; i++) {
         float x = CITY + 24, z = 110 + i * 140.f;
@@ -732,6 +829,7 @@ static void buildProps() {
         glColor3f(.2f, .2f, .22f);
         box(x + 26, 12, z - .1f, x + 26.2f, 26, z + .1f);
     }
+    material(MAT_PLASTER);
     for (int k = 0; k < 6; k++) {
         if (k & 1)
             glColor3f(.16f, .50f, .55f);
@@ -750,6 +848,7 @@ static void buildProps() {
     addSolid(LIGHTHOUSE.x - 3.4f, LIGHTHOUSE.z - 3.4f, LIGHTHOUSE.x + 3.4f, LIGHTHOUSE.z + 3.4f, 34);
     bladeList = glGenLists(1);
     glNewList(bladeList, GL_COMPILE);
+    material(MAT_PLAIN);
     glBegin(GL_QUADS);
     glColor3f(.96f, .97f, .98f);
     for (int i = 0; i < 3; i++) {
@@ -821,7 +920,8 @@ void initWorld() {
                     Spot sp = {x, z, yaw, T[g.i(8)], -1};
                     spots.push_back(sp);
                 }
-    buildGround();
+    buildGround(false);
+    buildGround(true);
     buildProps();
 }
 
@@ -836,6 +936,19 @@ bool visible(const View &v, float x, float z, float r) {
     return b < a * 1.25f + r * 1.65f;
 }
 void drawSea(float t) {
+    if (modern) {
+        lit(false);
+        material(MAT_WATER);
+        glColor3f(.10f, .34f, .40f);
+        glNormal3f(0, 1, 0);
+        glBegin(GL_QUADS);
+        glVertex3f(-2600, 0, -2600);
+        glVertex3f(-2600, 0, 3200);
+        glVertex3f(3200, 0, 3200);
+        glVertex3f(3200, 0, -2600);
+        glEnd();
+        return;
+    }
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, tex[T_WATER]);
     glNormal3f(0, 1, 0);
@@ -862,7 +975,7 @@ void drawSea(float t) {
     glDisable(GL_TEXTURE_2D);
 }
 void drawGround() {
-    glCallList(groundList);
+    glCallList(modern ? groundPbr : groundList);
 }
 void drawShadowsStatic(const View &v, V3 s) {
     glBegin(GL_QUADS);
@@ -940,6 +1053,15 @@ void drawBuildings(const View &v, float night) {
         glDisable(GL_TEXTURE_2D);
         glFogfv(GL_FOG_COLOR, fog);
     }
+    drawSigns(v, night);
+    glEnable(GL_LIGHTING);
+}
+void drawDetails(const View &v) {
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++)
+            if (visible(v, i * P + 40, j * P + 40, 46)) glCallList(detailList[i][j]);
+}
+void drawSigns(const View &v, float night) {
     for (int i = 0; i < N; i++)
         for (int j = 0; j < N; j++)
             if (visible(v, i * P + 40, j * P + 40, 46))
@@ -953,7 +1075,8 @@ void drawBuildings(const View &v, float night) {
                     glTranslatef(s.x, s.y, s.z);
                     glRotatef(deg(s.yaw), 0, 1, 0);
                     float hw = w * k / 2 + .35f;
-                    glColor3f(.07f, .08f, .10f);
+                    fx(1, true);
+                    glColor3f(.10f, .11f, .14f);
                     glBegin(GL_QUADS);
                     glVertex3f(-hw, -.35f * s.size, 0);
                     glVertex3f(hw, -.35f * s.size, 0);
@@ -963,11 +1086,11 @@ void drawBuildings(const View &v, float night) {
                     glTranslatef(-w * k / 2, 0, .06f);
                     glScalef(k, k, k);
                     col(s.color, .75f + .25f * night);
+                    fx(2.2f + 5.5f * night, true);
                     glLineWidth(clampf(110 * s.size / std::max(d, 1.f), 1, 6));
                     for (const char *c = s.text; *c; c++) glutStrokeCharacter(GLUT_STROKE_ROMAN, *c);
                     glPopMatrix();
                 }
-    glEnable(GL_LIGHTING);
 }
 static const float CX[4] = {1, 1, -1, -1}, CZ[4] = {-1, 1, 1, -1};
 static void signalPose(int i, int j, int d, float &x, float &z) {
@@ -1014,6 +1137,7 @@ void drawProps(const View &v, float t) {
         }
     glCallList(rampList);
     glCallList(worksList);
+    material(MAT_PLAIN);
     for (int i = 0; i < 7; i++) {
         float x = -420 - (i % 2) * 90.f, z = -60 + i * 130.f;
         glBegin(GL_QUADS);

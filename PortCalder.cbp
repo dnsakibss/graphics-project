@@ -57,6 +57,8 @@
 					<Add library="glut" />
 					<Add library="GLU" />
 					<Add library="GL" />
+					<Add library="dl" />
+					<Add library="pthread" />
 				</Linker>
 			</Target>
 		</Build>
@@ -73,6 +75,11 @@
 		<Unit filename="src/hud.cpp" />
 		<Unit filename="src/hud.h" />
 		<Unit filename="src/main.cpp" />
+		<Unit filename="src/render.cpp" />
+		<Unit filename="src/render.h" />
+		<Unit filename="src/shaders.h" />
+		<Unit filename="src/sound.cpp" />
+		<Unit filename="src/sound.h" />
 		<Unit filename="src/world.cpp" />
 		<Unit filename="src/world.h" />
 		<Extensions />
