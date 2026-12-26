@@ -20,7 +20,6 @@ static std::vector<std::vector<Strip>> strips;
 static std::vector<std::vector<int>> cellNodes;
 static int nx, nz;
 static GLuint baseList[2], mapList, domeList;
-static std::vector<int> lights;  // directed streets that end at a traffic light
 
 static const char *const SHOPS[] = {
     "PADMA SWEETS",    "MEGHNA PHARMACY", "SHAPLA BOOKS",   "TURAG TELECOM",  "JAMUNA TAILORS", "DOEL BAKERY",
@@ -408,8 +407,82 @@ void cityDrawGround(const View &v) {
 }
 
 // ---------- flyovers, poles, domes ----------
-static bool freeSpot(float x, float z, float gap) {
-    return roadGap(x, z) >= gap && !cityWater(x, z) && !insideBuilding(x, 1, z);
+static bool freeSpot(float x, float z, float gap, float top) {  // top: how high the thing reaches
+    return roadGap(x, z, top) >= gap && !cityWater(x, z) && !insideBuilding(x, 1, z);
+}
+// Everything below stands beside a street but may meet the next one, so each of these looks for a clear spot
+// and gives up when there is none.
+struct Support {  // what holds a flyover up: one column, or a beam on two legs that straddles the street below
+    float x, z, top, half, dx, dz;  // the beam runs along dx, dz
+    float leg[2];
+    bool wide;
+};
+struct Post {  // a traffic light: its foot, the way traffic comes, and towards the kerb
+    int way;
+    V3 p, f, l;
+};
+static std::vector<Support> supports;
+static std::vector<Post> posts;
+
+static bool findSupport(int ni, Support &s) {
+    const RoadNode &n = nodes[ni];
+    const float COL = 1.45f, LEG = .9f;
+    std::vector<int> decks;
+    for (int d : n.out)
+        if (roads[d >> 1].deck) decks.push_back(d);
+    if (decks.empty()) return false;
+    for (float back = 0; back <= 16; back += 2)  // a single column, moved along the deck when a street is in the way
+        for (int d : decks) {
+            Way w = wayOf(d);
+            if (back > w.len * .5f) continue;
+            V3 p = wayPoint(d, back, 0);
+            if (p.y < 3.4f || roadGap(p.x, p.z, p.y - 1.5f) < COL || cityWater(p.x, p.z)) continue;
+            Support c = {p.x, p.z, p.y, 1.7f, w.dz, -w.dx, {0, 0}, false};
+            s = c;
+            return true;
+        }
+    for (float back = 0; back <= 16; back += 4)  // otherwise two legs, one on each side
+        for (int d : decks) {
+            Way w = wayOf(d);
+            if (back > w.len * .5f) continue;
+            V3 p = wayPoint(d, back, 0), l(w.dz, 0, -w.dx);
+            if (p.y < 4.6f) continue;
+            Support c = {p.x, p.z, p.y, 0, l.x, l.z, {0, 0}, true};
+            int found = 0;
+            for (int k = 0; k < 2; k++)
+                for (float o = 2; o < w.half + 9; o += .5f) {
+                    V3 q = p + l * (k ? o : -o);
+                    if (roadGap(q.x, q.z, p.y - 1.5f) < LEG || insideBuilding(q.x, 1, q.z)) continue;
+                    c.leg[k] = k ? o : -o;
+                    found++;
+                    break;
+                }
+            if (found < 2) continue;
+            s = c;
+            return true;
+        }
+    return false;
+}
+static bool findPost(int d, Post &s) {
+    Way w = wayOf(d);
+    s.way = d;
+    s.l = V3(w.dz, 0, -w.dx) * (float)cityHand;
+    s.f = V3(w.dx, 0, w.dz);
+    float back = std::min(nodes[w.to].clear + 1.5f, w.len * .8f);
+    for (float more = 0; more < 20 && back + more < w.len; more += 1)
+        for (int k = 0; k < 4; k++) {
+            s.p = wayPoint(d, w.len - back - more, 0) + s.l * (w.half + .5f + k * .4f);
+            if (roadGap(s.p.x, s.p.z, 6.5f) > .25f && !insideBuilding(s.p.x, 1, s.p.z)) return true;
+        }
+    return false;
+}
+static bool findPole(const Strip &s, bool end, float side, V3 &p) {  // near one end of a strip
+    float room = (s.t1 - s.t0) * .45f;
+    for (float in = 0; in < room; in += 1.5f) {
+        p = wayPoint(s.e * 2, end ? s.t1 - in : s.t0 + in, side * (roads[s.e].half + .45f));
+        if (roadGap(p.x, p.z, 9) > .25f && !insideBuilding(p.x, 1, p.z)) return true;
+    }
+    return false;
 }
 static void slab(V3 a, V3 b, V3 l, float s0, float s1, float y0, float y1) {  // a sloping bar between two points
     V3 p[8];
@@ -459,11 +532,13 @@ static void extraList(int ci) {
         }
         if (e.rank > 2 || e.len < 16) continue;
         // power poles with their famous tangle of cables
-        float side = (s.e % 2 ? 1.f : -1.f), off = e.half + .4f;
+        V3 p, q;
+        float side = s.e % 2 ? 1.f : -1.f;
+        if (!findPole(s, false, side, p) || !findPole(s, true, side, q)) continue;
         material(MAT_CONCRETE);
-        V3 p = a + l * (side * off), q = b + l * (side * off);
         glColor3f(.62f, .60f, .57f);
         if (s.t0 < 1 || s.t1 - s.t0 > 24) box(p.x - .11f, 0, p.z - .11f, p.x + .11f, 7.6f, p.z + .11f);
+        if (s.t1 > e.len - 1) box(q.x - .11f, 0, q.z - .11f, q.x + .11f, 7.6f, q.z + .11f);
         material(MAT_PLAIN);
         glColor3f(.04f, .04f, .04f);
         for (int w = 0; w < 5; w++) {
@@ -482,13 +557,17 @@ static void extraList(int ci) {
         }
     }
     material(MAT_CONCRETE);
-    for (int i : cellNodes[ci]) {  // pillars
-        const RoadNode &n = nodes[i];
-        if (n.y < 3.4f || i % 2) continue;
-        if (roadGap(n.x, n.z) < 1.2f) continue;
+    for (const Support &p : supports) {
+        if (cellOf(p.x, p.z) != ci) continue;
         glColor3f(.72f, .71f, .68f);
-        cylinder(n.x, 0, n.z, 1.05f, .95f, n.y - 1.9f, 14);
-        box(n.x - 1.7f, n.y - 1.95f, n.z - 1.7f, n.x + 1.7f, n.y - 1.2f, n.z + 1.7f);
+        V3 m(p.x, p.top, p.z), l(p.dx, 0, p.dz), f(p.dz, 0, -p.dx);
+        if (!p.wide) {
+            cylinder(p.x, 0, p.z, 1.05f, .95f, p.top - 1.9f, 14);
+            slab(m - f * 1.7f, m + f * 1.7f, l, -1.7f, 1.7f, -1.95f, -1.2f);
+            continue;
+        }
+        for (int k = 0; k < 2; k++) cylinder(p.x + l.x * p.leg[k], 0, p.z + l.z * p.leg[k], .62f, .58f, p.top - 2.2f, 12);
+        slab(m - f * .8f, m + f * .8f, l, p.leg[0] - .9f, p.leg[1] + .9f, -2.25f, -1.25f);
     }
     glEnd();
     for (int id : c.towers) {  // mosques get a dome and a minaret
@@ -569,7 +648,8 @@ void cityBuildView() {
         for (int id : c.towers) buildBase(id, base);
         c.batch = addBatch(base, none, c.x, c.z, c.r);
     }
-    lights.clear();
+    posts.clear();
+    supports.clear();
     Rng g(4242);
     static const int KINDS[] = {C_COMPACT, C_SEDAN, C_SEDAN, C_WAGON, C_VAN, C_SUV, C_CNG, C_RICKSHAW, C_RICKSHAW};
     for (size_t i = 0; i < roads.size(); i++) {
@@ -584,7 +664,7 @@ void cityBuildView() {
             V3 l = V3(e.dz, 0, -e.dx);
             if (e.rank >= 2) {  // street lamps
                 V3 p = m + l * (side * (e.half + .7f));
-                if (freeSpot(p.x, p.z, .5f)) {
+                if (freeSpot(p.x, p.z, .5f, 9)) {
                     Prop q = {p.x, p.z, std::atan2(-l.x * side, -l.z * side), 1, 0, 0, 0};
                     lamps.push_back(q);
                 }
@@ -592,7 +672,7 @@ void cityBuildView() {
             if (e.rank >= 2 || g.f() < .12f)
                 for (int h = 0; h < 2; h++) {  // street trees
                     V3 p = wayPoint((int)i * 2, s.t0 + (s.t1 - s.t0) * (h ? .8f : .25f), (h ? 1 : -1) * (e.half + 1.5f));
-                    if (g.f() > .5f || !freeSpot(p.x, p.z, 1.1f) || insideBuilding(p.x + 1, 1, p.z) ||
+                    if (g.f() > .5f || !freeSpot(p.x, p.z, 1.1f, 99) || insideBuilding(p.x + 1, 1, p.z) ||
                         insideBuilding(p.x - 1, 1, p.z))
                         continue;
                     Prop q = {p.x, p.z, g.f() * 6, g.range(.7f, 1.1f), g.f() < .1f ? 2 : g.i(2), 0, 0};
@@ -614,8 +694,10 @@ void cityBuildView() {
         }
         for (int r = 0; r < 2; r++) {
             Way w = wayOf((int)i * 2 + r);
-            if (nodes[w.to].signal >= 0 && !e.deck && !w.wrong && e.rank > 1 && nodes[w.from].signal != nodes[w.to].signal)
-                lights.push_back((int)i * 2 + r);
+            if (nodes[w.to].signal >= 0 && !e.deck && !w.wrong && e.rank > 1 && nodes[w.from].signal != nodes[w.to].signal) {
+                Post p;
+                if (findPost((int)i * 2 + r, p)) posts.push_back(p);
+            }
         }
     }
     for (size_t i = 0; i < nodes.size(); i++) cellNodes[cellOf(nodes[i].x, nodes[i].z)].push_back((int)i);
@@ -629,15 +711,21 @@ void cityBuildView() {
                 b = 1 - b;
             }
             float x = t[0] + (t[2] - t[0]) * a + (t[4] - t[0]) * b, z = t[1] + (t[3] - t[1]) * a + (t[5] - t[1]) * b;
-            if (!freeSpot(x, z, 2.5f)) continue;
+            if (!freeSpot(x, z, 2.5f, 99)) continue;
             Prop q = {x, z, g.f() * 6, g.range(.8f, 1.5f), g.f() < .15f ? 2 : g.i(2), 0, 0};
             trees.push_back(q);
         }
     }
     for (const Prop &t : trees) addSolid(t.x - .22f, t.z - .22f, t.x + .22f, t.z + .22f, 3, false);
-    for (size_t i = 0; i < nodes.size(); i += 2)
-        if (nodes[i].y >= 3.4f && roadGap(nodes[i].x, nodes[i].z) >= 1.2f)
-            addSolid(nodes[i].x - .9f, nodes[i].z - .9f, nodes[i].x + .9f, nodes[i].z + .9f, nodes[i].y - 1.9f, false);
+    for (size_t i = 0; i < nodes.size(); i += 2) {
+        Support p;
+        if (nodes[i].y < 3.4f || !findSupport((int)i, p)) continue;
+        supports.push_back(p);
+        for (int k = 0; k < (p.wide ? 2 : 1); k++) {
+            float x = p.x + p.dx * p.leg[k], z = p.z + p.dz * p.leg[k], r = p.wide ? .6f : .95f;
+            addSolid(x - r, z - r, x + r, z + r, p.top - 1.9f, false);
+        }
+    }
     placeSign(DEPOT, "SHAPLA COURIER", V3(1, .95f, .8f), V3(.75f, .10f, .08f));
     placeSign(GARAGE, "MOTOR GARAGE", V3(.6f, 1, .95f), V3(.03f, .25f, .30f));
     placeSign(CLINIC, "CLINIC", V3(.95f, 1, .95f), V3(.05f, .45f, .22f));
@@ -713,19 +801,10 @@ void cityDrawSigns(const View &v, float night) {
         }
     }
 }
-static void lightPose(int d, V3 &p, V3 &f, V3 &l) {
-    Way w = wayOf(d);
-    l = V3(w.dz, 0, -w.dx) * (float)cityHand;
-    f = V3(w.dx, 0, w.dz);
-    float back = std::min(nodes[w.to].clear + 1.5f, w.len * .8f);
-    p = wayPoint(d, w.len - back, 0) + l * (w.half + .5f);
-}
 void cityDrawSignals(const View &v) {
-    for (int d : lights) {
-        V3 p, f, l;
-        const RoadNode &n = nodes[wayOf(d).to];
-        if (dist2d(n.x, n.z, v.eye.x, v.eye.z) > 200 || !visible(v, n.x, n.z, 20)) continue;
-        lightPose(d, p, f, l);
+    for (const Post &o : posts) {
+        const V3 &p = o.p, &f = o.f;
+        if (dist2d(p.x, p.z, v.eye.x, v.eye.z) > 200 || !visible(v, p.x, p.z, 12)) continue;
         glPushMatrix();
         glTranslatef(p.x, 0, p.z);
         glRotatef(deg(std::atan2(f.x, f.z)) + 180, 0, 1, 0);
@@ -736,14 +815,12 @@ void cityDrawSignals(const View &v) {
 }
 void citySignalGlows(const View &v, float t, float night) {
     static const V3 LC[3] = {V3(.25f, 1, .55f), V3(1, .75f, .2f), V3(1, .25f, .18f)};
-    for (int d : lights) {
-        V3 p, f, l;
-        const RoadNode &n = nodes[wayOf(d).to];
-        if (dist2d(n.x, n.z, v.eye.x, v.eye.z) > 200 || !visible(v, n.x, n.z, 20)) continue;
-        lightPose(d, p, f, l);
+    for (const Post &o : posts) {
+        const V3 &p = o.p, &f = o.f;
+        if (dist2d(p.x, p.z, v.eye.x, v.eye.z) > 200 || !visible(v, p.x, p.z, 12)) continue;
         if (dot(f, p - V3(v.eye.x, 0, v.eye.z)) < -2) continue;
-        int s = citySignal(d, t);
-        V3 a = p - l * 4.07f - f * .2f;
+        int s = citySignal(o.way, t);
+        V3 a = p - o.l * 4.07f - f * .2f;
         billboard(V3(a.x, 4.7f + s * .35f, a.z), .2f, mix(LC[s], V3(1, 1, 1), .4f), 1, v.right, v.up);
         billboard(V3(a.x, 4.7f + s * .35f, a.z), .9f, LC[s], .35f + .4f * night, v.right, v.up);
         billboard(V3(p.x - f.x * .2f, 2.75f + s * .3f, p.z - f.z * .2f), .16f, LC[s], 1, v.right, v.up);
@@ -911,4 +988,30 @@ void cityDrawMap(float x, float z, float range) {
             }
     }
     glEnd();
+}
+int cityCheckPosts() {  // counts everything upright that stands on a street, for --check
+    int bad[5] = {0, 0, 0, 0, 0}, all[5] = {0, 0, 0, 0, 0};
+    auto look = [&](int kind, float x, float z, float top, float r) {
+        all[kind]++;
+        if (roadGap(x, z, top) < r) bad[kind]++;
+    };
+    for (const Support &p : supports)
+        for (int k = 0; k < (p.wide ? 2 : 1); k++)
+            look(0, p.x + p.dx * p.leg[k], p.z + p.dz * p.leg[k], p.top - 1.5f, p.wide ? .62f : 1.05f);
+    for (const std::vector<Strip> &c : strips)
+        for (const Strip &s : c) {
+            V3 p, q;
+            float side = s.e % 2 ? 1.f : -1.f;
+            if (roads[s.e].deck || roads[s.e].rank > 2 || roads[s.e].len < 16) continue;
+            if (!findPole(s, false, side, p) || !findPole(s, true, side, q)) continue;
+            look(1, p.x, p.z, 7.6f, .1f);
+            look(1, q.x, q.z, 7.6f, .1f);
+        }
+    for (const Prop &p : lamps) look(2, p.x, p.z, 6.5f, .1f);
+    for (const Prop &p : trees) look(3, p.x, p.z, 6, .2f);
+    for (const Post &p : posts) look(4, p.p.x, p.p.z, 5.4f, .1f);
+    std::printf("standing on a street: %d of %d flyover columns, %d of %d power poles, %d of %d lamps, %d of %d trees, "
+                "%d of %d traffic lights\n",
+                bad[0], all[0], bad[1], all[1], bad[2], all[2], bad[3], all[3], bad[4], all[4]);
+    return bad[0] + bad[1] + bad[2] + bad[3] + bad[4];
 }

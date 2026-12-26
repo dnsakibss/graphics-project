@@ -48,7 +48,8 @@ V3 cityPlace(const char *key);  // a stopping point at the kerb of the nearest s
 bool cityWater(float x, float z);
 float cityHeight(float x, float z, float y);
 bool cityEdges(float &x, float &z, float r, float y, V3 *n);  // map border and flyover walls
-float roadGap(float x, float z);                              // metres to the nearest asphalt, negative on it
+// Metres to the nearest asphalt, negative on it. Flyovers and ramps count only where they are lower than top.
+float roadGap(float x, float z, float top = 0);
 
 Way wayOf(int d);
 // Closest street to a point; y picks the level. Returns an edge number or -1, t is the distance along it.
@@ -80,3 +81,4 @@ void cityDrawSignals(const View &v);
 void citySignalGlows(const View &v, float t, float night);
 void cityDrawShadows(const View &v, V3 sun);
 void cityDrawMap(float x, float z, float range);  // streets, water and parks for the minimap
+int cityCheckPosts();  // how many poles, columns, lamps, trees and lights stand on a street

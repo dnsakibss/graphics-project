@@ -443,16 +443,17 @@ bool cityWater(float x, float z) {
     int k = (int)((x - mapX0) / 4), j = (int)((z - mapZ0) / 4);
     return x > mapX0 && z > mapZ0 && k < ww && j < wh && wet[j * ww + k];
 }
-float roadGap(float x, float z) {
+float roadGap(float x, float z, float top) {
     float best = 99;
     int ci = cellAt(x, mapX0, cw), cj = cellAt(z, mapZ0, ch);
     for (int i = std::max(0, ci - 1); i <= std::min(cw - 1, ci + 1); i++)
         for (int j = std::max(0, cj - 1); j <= std::min(ch - 1, cj + 1); j++)
             for (int k : roadCells[j * cw + i]) {
                 const RoadEdge &e = roads[k];
-                if (e.deck) continue;
+                if (e.deck && top <= 0) continue;
                 const RoadNode &a = nodes[e.a];
                 float t = clampf((x - a.x) * e.dx + (z - a.z) * e.dz, 0, e.len);
+                if (e.deck && deckY(e, t) > top) continue;
                 best = std::min(best, dist2d(a.x + e.dx * t, a.z + e.dz * t, x, z) - e.half);
             }
     return best;
