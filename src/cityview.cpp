@@ -10,6 +10,7 @@ struct Cell {
     int batch;
     unsigned open;  // which of its 16 squares are open land
     bool detailed;
+    std::vector<int> grass, water;  // triangles of greens and lakes
     GLuint ground[2], extra[2], wall, glow;  // display lists, made when first seen
 };
 struct Strip {  // a short piece of street
@@ -20,7 +21,8 @@ static std::vector<Cell> cells;
 static std::vector<std::vector<Strip>> strips;
 static std::vector<std::vector<int>> cellNodes;
 static int nx, nz;
-static GLuint baseList[2][2], mapList, domeList;  // baseList: the land, then parks and water
+static GLuint baseList[2], mapList, domeList;  // baseList: the bare land around the camera
+static float baseX, baseZ;
 
 static const char *const SHOPS[] = {
     "PADMA SWEETS",    "MEGHNA PHARMACY", "SHAPLA BOOKS",   "TURAG TELECOM",  "JAMUNA TAILORS", "DOEL BAKERY",
@@ -33,6 +35,14 @@ static const V3 BOARD[] = {V3(.78f, .08f, .08f), V3(.02f, .34f, .20f), V3(.05f, 
 static int cellOf(float x, float z) {
     int i = (int)clampf((x - mapX0) / CS, 0, nx - 1.f), j = (int)clampf((z - mapZ0) / CS, 0, nz - 1.f);
     return j * nx + i;
+}
+template <class Fn>
+static void cellsNear(float x, float z, float r, Fn fn) {  // the map is far too long to look at every cell in every frame
+    r += 220;
+    int i0 = std::max(0, (int)((x - r - mapX0) / CS)), i1 = std::min(nx - 1, (int)((x + r - mapX0) / CS)),
+        j0 = std::max(0, (int)((z - r - mapZ0) / CS)), j1 = std::min(nz - 1, (int)((z + r - mapZ0) / CS));
+    for (int j = j0; j <= j1; j++)
+        for (int i = i0; i <= i1; i++) fn(j * nx + i);
 }
 static V3 onTower(const Tower &t, float a, float b) {
     return V3(t.x + t.cs * a - t.sn * b, 0, t.z + t.sn * a + t.cs * b);
@@ -272,9 +282,29 @@ static void disc(const RoadNode &n, float r, float scale) {
 static void groundList(int ci, bool pbr) {
     Cell &c = cells[ci];
     flatMode = pbr;
-    c.ground[pbr] = glGenLists(3);
+    c.ground[pbr] = glGenLists(5);
+    for (int k = 0; k < 2; k++) {
+        const std::vector<float> &v = k ? lakes : greens;
+        const std::vector<int> &all = k ? c.water : c.grass;
+        glNewList(c.ground[pbr] + k, GL_COMPILE);
+        if (!all.empty()) {
+            glNormal3f(0, 1, 0);
+            surface(k ? MAT_WATER : MAT_GRASS, k ? T_WATER : T_GRASS);
+            if (k)
+                glColor3f(.17f, .20f, .15f);
+            else
+                glColor3f(.66f, .72f, .52f);
+            if (k && !pbr) glColor3f(.35f, .41f, .35f);
+            glBegin(GL_TRIANGLES);
+            for (int i : all)
+                for (int e = 0; e < 6; e += 2) gv(v[i + e], v[i + e + 1], k ? 40 : 12);
+            glEnd();
+            if (!pbr) glDisable(GL_TEXTURE_2D);
+        }
+        glEndList();
+    }
     for (int layer = 0; layer < 3; layer++) {  // pavement, asphalt, paint
-        glNewList(c.ground[pbr] + layer, GL_COMPILE);
+        glNewList(c.ground[pbr] + 2 + layer, GL_COMPILE);
         glNormal3f(0, 1, 0);
         if (layer == 0) surface(MAT_PAVE, T_PAVE);
         if (layer == 1) surface(MAT_DUSTROAD, T_ASPHALT);
@@ -355,53 +385,50 @@ static void groundList(int ci, bool pbr) {
 }
 static void makeBase(bool pbr) {
     flatMode = pbr;
-    for (int k = 0; k < 2; k++) baseList[pbr][k] = glGenLists(1);
-    glNewList(baseList[pbr][0], GL_COMPILE);
+    if (!baseList[pbr]) baseList[pbr] = glGenLists(1);
+    glNewList(baseList[pbr], GL_COMPILE);
     glNormal3f(0, 1, 0);
     surface(MAT_DIRT, T_CONCRETE);
     glColor3f(.53f, .51f, .48f);
     glBegin(GL_QUADS);
-    float m = 1700;
-    int n = pbr ? 12 : (int)((mapX1 - mapX0 + 2 * m) / 65);  // classic fog is worked out at the corners, so the pieces must be small
-    for (int i = 0; i < n; i++)
-        for (int j = 0; j < n; j++) {
-            float x0 = mix(mapX0 - m, mapX1 + m, (float)i / n), x1 = mix(mapX0 - m, mapX1 + m, (i + 1.f) / n),
-                  z0 = mix(mapZ0 - m, mapZ1 + m, (float)j / n), z1 = mix(mapZ0 - m, mapZ1 + m, (j + 1.f) / n);
-            gv(x0, z0, 14);
-            gv(x0, z1, 14);
-            gv(x1, z1, 14);
-            gv(x1, z0, 14);
+    const float R = 2560, s = pbr ? 640 : 64;  // classic fog is worked out at the corners, so the pieces must be small
+    for (float x = baseX - R; x < baseX + R; x += s)
+        for (float z = baseZ - R; z < baseZ + R; z += s) {
+            gv(x, z, 14);
+            gv(x, z + s, 14);
+            gv(x + s, z + s, 14);
+            gv(x + s, z, 14);
         }
     glEnd();
-    glEndList();
-    glNewList(baseList[pbr][1], GL_COMPILE);
-    glNormal3f(0, 1, 0);
-    for (int k = 0; k < 2; k++) {
-        const std::vector<float> &v = k ? lakes : greens;
-        surface(k ? MAT_WATER : MAT_GRASS, k ? T_WATER : T_GRASS);
-        if (k)
-            glColor3f(.17f, .20f, .15f);
-        else
-            glColor3f(.66f, .72f, .52f);
-        if (k && !pbr) glColor3f(.35f, .41f, .35f);
-        glBegin(GL_TRIANGLES);
-        for (size_t i = 0; i + 1 < v.size(); i += 2) gv(v[i], v[i + 1], k ? 40 : 12);
-        glEnd();
-    }
     if (!pbr) glDisable(GL_TEXTURE_2D);
     glEndList();
 }
 static bool cellSeen(const View &v, const Cell &c) {
     return visible(v, c.x, c.z, c.r);
 }
+static bool rural(float z) { return mapZ1 - mapZ0 > 30000 && z + originZ < -7500; }  // fields and villages along the highway
+static std::vector<int> seen;  // cells in view
 void cityDrawGround(const View &v) {
     int k = modern ? 1 : 0;
-    if (!baseList[k][0] || !glIsList(baseList[k][0])) makeBase(k != 0);
-    glCallList(baseList[k][0]);
+    float bx = std::floor(v.eye.x / 640 + .5f) * 640, bz = std::floor(v.eye.z / 640 + .5f) * 640;
+    if (bx != baseX || bz != baseZ) {
+        for (GLuint &l : baseList) {
+            if (l) glDeleteLists(l, 1);
+            l = 0;
+        }
+        baseX = bx;
+        baseZ = bz;
+    }
+    if (!baseList[k]) makeBase(k != 0);
+    glCallList(baseList[k]);
+    seen.clear();
+    cellsNear(v.eye.x, v.eye.z, v.fogEnd, [&](int i) {
+        if (cellSeen(v, cells[i])) seen.push_back(i);
+    });
     flatMode = k;
     bool any = false;
-    for (size_t i = 0; i < cells.size(); i++) {  // open land is green
-        if (!cells[i].open || !cellSeen(v, cells[i])) continue;
+    for (int i : seen) {  // open land is green
+        if (!cells[i].open) continue;
         if (!any) {
             glNormal3f(0, 1, 0);
             surface(MAT_GRASS, T_GRASS);
@@ -409,24 +436,37 @@ void cityDrawGround(const View &v) {
             glBegin(GL_QUADS);
         }
         any = true;
-        for (int q = 0; q < 16; q++) {
-            if (!(cells[i].open >> q & 1)) continue;
-            float x = cells[i].x + (q % 4 - 2) * CS / 4, z = cells[i].z + (q / 4 - 2) * CS / 4, s = CS / 4;
+        auto patch = [&](float x, float z, float s) {
             gv(x, z, 12);
             gv(x, z + s, 12);
             gv(x + s, z + s, 12);
             gv(x + s, z, 12);
-        }
+        };
+        bool fields = rural(cells[i].z);
+        glColor3f(.58f, .62f, .46f);
+        if (cells[i].open == 0xffff && k && !fields)
+            patch(cells[i].x - CS / 2, cells[i].z - CS / 2, CS);
+        else
+            for (int q = 0; q < 16; q++) {
+                if (!(cells[i].open >> q & 1)) continue;
+                if (fields) {  // paddy, jute and stubble, every plot a little different
+                    static const V3 CROP[] = {V3(.62f, .60f, .54f), V3(.66f, .64f, .48f), V3(.54f, .56f, .50f), V3(.78f, .70f, .54f), V3(.60f, .63f, .47f), V3(.70f, .62f, .56f)};
+                    unsigned h = (unsigned)i * 2654435761u + (unsigned)(i % 3 ? q / 2 : q % 4 + q / 8 * 4) * 40503u;
+                    glColor3f(1, 1, 1);
+                    col(CROP[(h >> 13) % 6]);
+                }
+                patch(cells[i].x + (q % 4 - 2) * CS / 4, cells[i].z + (q / 4 - 2) * CS / 4, CS / 4);
+            }
     }
     if (any) glEnd();
     if (!k) glDisable(GL_TEXTURE_2D);
-    glCallList(baseList[k][1]);
-    for (int layer = 0; layer < 3; layer++)
-        for (size_t i = 0; i < cells.size(); i++) {
-            if (!cellSeen(v, cells[i]) || (strips[i].empty() && cellNodes[i].empty())) continue;
-            if (layer == 2 && dist2d(cells[i].x, cells[i].z, v.eye.x, v.eye.z) > 420) continue;
-            if (!cells[i].ground[k]) groundList((int)i, k != 0);
-            glCallList(cells[i].ground[k] + layer);
+    for (int layer = 0; layer < 5; layer++)
+        for (int i : seen) {
+            const Cell &c = cells[i];
+            if (layer == 0 ? c.grass.empty() : layer == 1 ? c.water.empty() : strips[i].empty() && cellNodes[i].empty()) continue;
+            if (layer == 4 && dist2d(c.x, c.z, v.eye.x, v.eye.z) > 420) continue;
+            if (!c.ground[k]) groundList(i, k != 0);
+            glCallList(c.ground[k] + layer);
         }
 }
 
@@ -449,8 +489,18 @@ struct Post {  // a traffic light: its foot, the way traffic comes, and towards 
 static std::vector<Support> supports;
 static std::vector<Post> posts;
 
+static bool onPadma(float x, float z) {  // on the main part of the bridge, which stands on its own piers
+    for (const Landmark &m : landmarks)
+        for (size_t i = 0; m.kind == 5 && i + 1 < m.ring.size(); i++) {
+            V3 a = m.ring[i], f = m.ring[i + 1] - a;
+            float t = ((x - a.x) * f.x + (z - a.z) * f.z) / dot(f, f);
+            if (t > -.03f && t < 1.03f && dist2d(a.x + f.x * t, a.z + f.z * t, x, z) < 15) return true;
+        }
+    return false;
+}
 static bool findSupport(int ni, Support &s) {
     const RoadNode &n = nodes[ni];
+    if (n.y > 25 && onPadma(n.x, n.z)) return false;
     const float COL = 1.45f, LEG = .9f;
     std::vector<int> decks;
     for (int d : n.out)
@@ -673,7 +723,7 @@ static void bankNode(const RoadNode &n) {
         }
     }
 }
-static std::vector<std::vector<int>> cellDividers, cellRails;
+static std::vector<std::vector<int>> cellDividers, cellRails, cellSupports;
 static void drawDivider(const Divider &d) {
     V3 f = d.b - d.a;
     float L = len(f);
@@ -720,7 +770,7 @@ static void drawDivider(const Divider &d) {
 // The metro line runs on a concrete girder above the streets.
 struct RailPiece {
     V3 a, b, p;  // p: where its column stands
-    bool column;
+    bool column, inside;  // inside: carried by the truss of the bridge
 };
 static std::vector<RailPiece> rails;
 static void metroPiece(const RailPiece &r) {
@@ -728,8 +778,8 @@ static void metroPiece(const RailPiece &r) {
     material(MAT_CONCRETE);
     glColor3f(.76f, .75f, .72f);
     slab(a, b, l, -2.7f, 2.7f, -.35f, 0);
-    slab(a, b, l, -1.5f, 1.5f, -2.1f, -.35f);
-    for (int k = -1; k <= 1; k += 2) slab(a, b, l, k * 2.6f - .12f, k * 2.6f + .12f, 0, 1.1f);
+    if (!r.inside) slab(a, b, l, -1.5f, 1.5f, -2.1f, -.35f);
+    for (int k = -1; k <= 1 && !r.inside; k += 2) slab(a, b, l, k * 2.6f - .12f, k * 2.6f + .12f, 0, 1.1f);
     material(MAT_RUST);
     glColor3f(.35f, .33f, .32f);
     for (int k = -1; k <= 1; k += 2) slab(a, b, l, k * .72f - .05f, k * .72f + .05f, 0, .18f);
@@ -874,6 +924,32 @@ static void drawLandmark(const Landmark &m) {
         glColor3f(.05f, .13f, .15f);
         slab(c + f * 6.4f, c + f * 23.6f, l, -21.6f, 21.6f, 0, .3f);
     }
+    if (m.kind == 6) {  // a toll plaza: a long roof, and a booth on an island between every two lanes
+        float y = cityHeight(m.x, m.z, 3);
+        V3 a = m.ring[0], b = m.ring.back();
+        c.y = a.y = b.y = y;
+        V3 s = norm(b - a);
+        material(MAT_CLEANPAINT);
+        glColor3f(.86f, .87f, .88f);
+        slab(a - s * 3, b + s * 3, f, -8, 8, m.h - 1.5f, m.h - .1f);
+        glColor3f(.05f, .32f, .22f);
+        for (int k = -1; k <= 1; k += 2) slab(a - s * 3.1f, b + s * 3.1f, f, k * 8.05f - .1f, k * 8.05f + .1f, m.h - 1.7f, m.h + .5f);
+        for (V3 p : m.ring) {
+            p.y = y;
+            material(MAT_CONCRETE);
+            glColor3f(.80f, .66f, .12f);
+            slab(p - f * 9, p + f * 9, s, -.35f, .35f, 0, .24f);
+            glColor3f(.72f, .72f, .70f);
+            for (int k = -1; k <= 1; k += 2) slab(p + f * (k * 5.f - .2f), p + f * (k * 5.f + .2f), s, -.2f, .2f, .2f, m.h - 1.4f);
+            material(MAT_CLEANPAINT);
+            glColor3f(.90f, .90f, .88f);
+            slab(p - f * 1.3f, p + f * 1.3f, s, -.55f, .55f, .2f, 1.2f);
+            slab(p - f * 1.4f, p + f * 1.4f, s, -.6f, .6f, 2.3f, 2.6f);
+            material(MAT_GLASS);
+            glColor3f(.12f, .20f, .22f);
+            slab(p - f * 1.25f, p + f * 1.25f, s, -.5f, .5f, 1.2f, 2.3f);
+        }
+    }
     if (m.kind == 4) {
         material(MAT_BRICK);
         glColor3f(.46f, .38f, .34f);
@@ -883,9 +959,106 @@ static void drawLandmark(const Landmark &m) {
     }
     glEnd();
 }
+// The Padma Bridge: 41 steel trusses of 150 m that carry the road on top and the railway inside. All of them are
+// alike, so one is drawn again and again. It lies along z with the road surface at height 0.
+static GLuint spanList[2], pierList[2];
+static const float SPAN = 150;
+static void drawSpan() {
+    auto P = [](float x, float y, float z) { return V3(x, y, z); };
+    V3 l(1, 0, 0);
+    glBegin(GL_QUADS);
+    material(MAT_CONCRETE);
+    glColor3f(.74f, .73f, .70f);
+    slab(P(0, 0, 0), P(0, 0, SPAN), l, -11, 11, -.42f, -.13f);
+    glColor3f(.80f, .79f, .76f);
+    for (int k = -1; k <= 1; k += 2) slab(P(k * 10.7f, 0, 0), P(k * 10.7f, 0, SPAN), l, -.3f, .3f, -.13f, .5f);
+    material(MAT_CLEANPAINT);
+    glColor3f(.50f, .53f, .55f);
+    const float X = 6.2f, T = -2.05f, B = -12.9f, W = SPAN / 8;
+    for (int k = -1; k <= 1; k += 2) {
+        float x = k * X;
+        slab(P(x, T, 0), P(x, T, SPAN), l, -.55f, .55f, -.6f, .6f);   // the top chord
+        slab(P(x, B, 0), P(x, B, SPAN), l, -.6f, .6f, -.7f, .7f);     // the bottom chord
+        slab(P(x, -.8f, 0), P(x, -.8f, SPAN), l, -.35f, .35f, -.7f, .4f);
+        for (int i = 0; i < 8; i++) {  // the W of the truss
+            slab(P(x, B, i * W), P(x, T, (i + .5f) * W), l, -.42f, .42f, -.62f, .62f);
+            slab(P(x, T, (i + .5f) * W), P(x, B, (i + 1) * W), l, -.42f, .42f, -.62f, .62f);
+        }
+    }
+    glColor3f(.46f, .49f, .51f);
+    for (int i = 0; i <= 8; i++) {  // cross beams below the railway, and the ribs that hold the edges of the road
+        float z = std::min(std::max(i * W, .4f), SPAN - .4f);
+        slab(P(-X, B, z), P(X, B, z), V3(0, 0, 1), -.4f, .4f, -.55f, .35f);
+        if (i == 8) break;
+        z = (i + .5f) * W;
+        slab(P(-X, T, z), P(X, T, z), V3(0, 0, 1), -.35f, .35f, -.4f, .5f);
+        for (int k = -1; k <= 1; k += 2) slab(P(k * X, T, z), P(k * 10.8f, -.75f, z), V3(0, 0, 1), -.2f, .2f, -.35f, .35f);
+    }
+    glEnd();
+}
+static void drawPier(float road) {  // from the river to the underside of the truss, the road at height 0
+    glBegin(GL_QUADS);
+    material(MAT_CONCRETE);
+    glColor3f(.70f, .69f, .66f);
+    V3 l(1, 0, 0), o(0, -road, 0);
+    for (int i = 0; i < 6; i++) {  // six steel piles, raking outwards
+        float a = (i + .5f) * PI / 3;
+        cylinder(std::cos(a) * 6.8f, -road - 1, std::sin(a) * 6.8f, 1.6f, 1.5f, 3.4f, 12);
+    }
+    cylinder(0, -road + 2.2f, 0, 9.6f, 9.6f, 3.6f, 6);
+    glEnd();
+    glBegin(GL_QUADS);
+    float top = road - 13.62f;
+    glNormal3f(0, 1, 0);
+    slab(o - V3(0, 0, 7), o + V3(0, 0, 7), l, -7, 7, 5.6f, 5.85f);
+    slab(o - V3(0, 0, 2.4f), o + V3(0, 0, 2.4f), l, -5.2f, 5.2f, 5.8f, top - 4.2f);
+    for (int k = 0; k < 5; k++) {  // the head widens towards the bearings
+        float w = 5.2f + k * .72f, y = top - 4.2f + k * .72f;
+        slab(o - V3(0, 0, 2.4f + k * .14f), o + V3(0, 0, 2.4f + k * .14f), l, -w, w, y, y + .73f);
+    }
+    material(MAT_RUST);
+    glColor3f(.32f, .33f, .34f);
+    for (int k = -1; k <= 1; k += 2) slab(o + V3(k * 6.2f, 0, -1), o + V3(k * 6.2f, 0, 1), l, -.9f, .9f, top - .6f, top);
+    glEnd();
+}
+static void drawPadma(const Landmark &m, const View &v) {
+    int k = modern ? 1 : 0;
+    if (!spanList[k]) {
+        spanList[k] = glGenLists(1);
+        glNewList(spanList[k], GL_COMPILE);
+        drawSpan();
+        glEndList();
+        pierList[k] = glGenLists(1);
+        glNewList(pierList[k], GL_COMPILE);
+        drawPier(m.h);
+        glEndList();
+    }
+    for (size_t i = 0; i < m.ring.size(); i++) {
+        bool last = i + 1 == m.ring.size();
+        V3 a = m.ring[i], b = last ? a : m.ring[i + 1], f = last ? a - m.ring[i - 1] : b - a, c = (a + b) * .5f;
+        if (!visible(v, c.x, c.z, 90)) continue;
+        glPushMatrix();
+        glTranslatef(a.x, m.h, a.z);
+        glRotatef(deg(std::atan2(f.x, f.z)), 0, 1, 0);
+        glCallList(pierList[k]);
+        if (!last) glCallList(spanList[k]);
+        glPopMatrix();
+    }
+}
 static void landmarkSolids() {
     for (const Landmark &m : landmarks) {
+        for (const V3 &p : m.ring) {
+            if (m.kind == 5) addSolid(p.x - 8, p.z - 8, p.x + 8, p.z + 8, 18, false);
+            if (m.kind == 6) addSolid(p.x - .3f, p.z - 9, p.x + .3f, p.z + 9, 4.5f, false, std::cos(m.yaw), -std::sin(m.yaw));
+        }
         V3 f = fwdOf(m.yaw), l = rightOf(m.yaw);
+        if (m.kind == 6) {
+            float y = cityHeight(m.x, m.z, 3) + m.h - .8f;
+            for (int k = -1; k <= 1; k += 2) {
+                Sign q = {m.x + f.x * 8.3f * k, y, m.z + f.z * 8.3f * k, m.yaw + (k > 0 ? 0 : PI), 1.5f, "TOLL PLAZA", V3(1, 1, .95f), V3(.03f, .30f, .20f), 0};
+                cells[cellOf(q.x, q.z)].signs.push_back(q);
+            }
+        }
         for (const Box3 &b : m.walls) addSolid(b.x0, b.z0, b.x1, b.z1, b.y1, true, b.cs, b.sn);
         if (m.kind == 2) addSolid(m.x - 14, m.z - 1, m.x + 14, m.z + 1, 12, false, l.x, l.z);
         if (m.kind == 3)
@@ -955,7 +1128,12 @@ static void extraList(int ci) {
         }
     }
     if (!cellFills[ci].empty()) {
-        shoulderLook(false, false);
+        if (rural(c.z)) {
+            waitFor = modern ? -1 : 2;
+            material(MAT_GRASS);
+            glColor3f(.60f, .60f, .42f);
+        } else
+            shoulderLook(false, false);
         glNormal3f(0, 1, 0);
         for (int i : cellFills[ci]) {
             const Fill &t = fills[i];
@@ -967,8 +1145,8 @@ static void extraList(int ci) {
     for (int i : cellDividers[ci]) drawDivider(dividers[i]);
     for (int i : cellRails[ci]) metroPiece(rails[i]);
     material(MAT_CONCRETE);
-    for (const Support &p : supports) {
-        if (cellOf(p.x, p.z) != ci) continue;
+    for (int i : cellSupports[ci]) {
+        const Support &p = supports[i];
         glColor3f(.72f, .71f, .68f);
         V3 m(p.x, p.top, p.z), l(p.dx, 0, p.dz), f(p.dz, 0, -p.dx);
         if (!p.wide) {
@@ -1043,7 +1221,7 @@ void cityBuildView() {
             c.x = mapX0 + (i + .5f) * CS;
             c.z = mapZ0 + (j + .5f) * CS;
             c.r = CS * .71f + 22;
-            c.batch = 0;
+            c.batch = -1;
             c.open = 0;
             c.detailed = false;
             c.ground[0] = c.ground[1] = c.extra[0] = c.extra[1] = c.wall = c.glow = 0;
@@ -1066,14 +1244,24 @@ void cityBuildView() {
                       std::min(wide * .92f, 1.5f + .72f * n.second.size())};
             cells[cellOf(p.x, p.z)].signs.push_back(q);
         }
+    for (int k = 0; k < 2; k++) {
+        const std::vector<float> &v = k ? lakes : greens;
+        for (size_t i = 0; i + 5 < v.size(); i += 6) {
+            Cell &c = cells[cellOf((v[i] + v[i + 2] + v[i + 4]) / 3, (v[i + 1] + v[i + 3] + v[i + 5]) / 3)];
+            (k ? c.water : c.grass).push_back((int)i);
+            for (int e = 0; e < 6; e += 2) c.r = std::max(c.r, dist2d(c.x, c.z, v[i + e], v[i + e + 1]));
+        }
+    }
     std::vector<Inst> base, none;
     for (Cell &c : cells) {
+        if (c.towers.empty()) continue;
         base.clear();
         for (int id : c.towers) buildBase(id, base);
         c.batch = addBatch(base, none, c.x, c.z, c.r);
     }
     posts.clear();
     supports.clear();
+    cellSupports.assign(cells.size(), std::vector<int>());
     Rng g(4242);
     static const int KINDS[] = {C_COMPACT, C_SEDAN, C_SEDAN, C_WAGON, C_VAN, C_SUV, C_CNG, C_RICKSHAW, C_RICKSHAW};
     for (size_t i = 0; i < roads.size(); i++) {
@@ -1083,6 +1271,11 @@ void cityBuildView() {
             Strip s = {(int)i, e.len * k / n, e.len * (k + 1) / n};
             V3 m = wayPoint((int)i * 2, (s.t0 + s.t1) / 2, 0);
             strips[cellOf(m.x, m.z)].push_back(s);
+            if (e.deck && e.rank > 5 && m.y > 6 && i % 3 == 0 && streetNames[e.name] == "Padma Bridge") {  // lamps along both edges
+                V3 p = m + V3(e.dz, 0, -e.dx) * ((e.half - .1f) * cityHand);
+                Prop q = {p.x, p.z, std::atan2(-e.dz * cityHand, e.dx * cityHand), 1, 0, 0, 0, m.y};
+                lamps.push_back(q);
+            }
             if (e.deck) continue;
             float side = (k + (int)i) % 2 ? 1.f : -1.f;
             V3 l = V3(e.dz, 0, -e.dx);
@@ -1147,7 +1340,8 @@ void cityBuildView() {
         trees.push_back(q);
     }
     for (Prop &t : trees) t.y = cityHeight(t.x, t.z, 0);
-    for (Prop &l : lamps) l.y = cityHeight(l.x, l.z, 0);
+    for (Prop &l : lamps)
+        if (l.y < 1) l.y = cityHeight(l.x, l.z, 0);
     std::vector<Divider> pieces;  // a divider is only as wide as the lanes beside it leave room for
     for (const Divider &d : dividers) {
         V3 f = d.b - d.a;
@@ -1158,7 +1352,7 @@ void cityBuildView() {
             q.b = d.a + f * ((i + 1.f) / n);
             for (int k = 0; k < 4 && !d.deck; k++) {
                 V3 p = mix(q.a, q.b, k / 3.f);
-                q.w = std::min(q.w, roadGap(p.x, p.z, 0) - .05f);
+                q.w = std::min(q.w, roadGap(p.x, p.z, cityHeight(p.x, p.z, 0) + 2.2f) - .05f);  // the foot of a ramp counts too
             }
             if (q.w < .15f) continue;
             if (!pieces.empty() && len(pieces.back().b - q.a) < .01f && std::fabs(pieces.back().w - q.w) < .12f && pieces.back().deck == q.deck) {
@@ -1204,11 +1398,13 @@ void cityBuildView() {
     }
     rails.clear();
     cellRails.assign(cells.size(), std::vector<int>());
-    for (const std::vector<V3> &line : metro)
-        for (size_t i = 0; i + 1 < line.size(); i++) {
-            RailPiece r = {line[i], line[i + 1], line[i], false};
+    for (const RailLine &one : railLines)
+        for (size_t i = 0; i + 1 < one.p.size(); i++) {
+            const std::vector<V3> &line = one.p;
+            if (dist2d(line[i].x, line[i].z, line[i + 1].x, line[i + 1].z) > 60) continue;  // cut off at the edge of the map
+            RailPiece r = {line[i], line[i + 1], line[i], false, one.kind == 1 && line[i].y > 19.3f && onPadma(line[i].x, line[i].z)};
             V3 f = norm(r.b - r.a), l(f.z, 0, -f.x);
-            for (int k = 0; k < 11 && !r.column; k++) {  // the column stands beside the traffic, under its cross beam
+            for (int k = 0; k < 11 && !r.column && !r.inside; k++) {  // the column stands beside the traffic, under its cross beam
                 r.p = r.a + l * ((k % 2 ? 1 : -1) * ((k + 1) / 2) * .5f);
                 r.column = roadGap(r.p.x, r.p.z, 10) > .9f && !insideBuilding(r.p.x, 1, r.p.z);
             }
@@ -1220,7 +1416,7 @@ void cityBuildView() {
     std::vector<unsigned char> used((nx * 4 + 2) * (nz * 4 + 2), 0);
     auto use = [&](float x, float z) {
         int i = (int)((x - mapX0) / CS * 4) + 1, j = (int)((z - mapZ0) / CS * 4) + 1;
-        if (i > 0 && j > 0 && i <= nx * 4 && j <= nz * 4) used[j * (nx * 4 + 2) + i] = 1;
+        if (i > 0 && j > 0 && i <= nx * 4 && j <= nz * 4 && !rural(z)) used[j * (nx * 4 + 2) + i] = 1;
     };
     for (const Tower &t : towers)
         for (int k = 0; k < 9; k++) use(t.x + (k % 3 - 1) * 12.f, t.z + (k / 3 - 1) * 12.f);
@@ -1231,6 +1427,7 @@ void cityBuildView() {
     for (size_t i = 0; i < nodes.size(); i += 2) {
         Support p;
         if (nodes[i].y < 3.4f || !findSupport((int)i, p)) continue;
+        cellSupports[cellOf(p.x, p.z)].push_back((int)supports.size());
         supports.push_back(p);
         for (int k = 0; k < (p.wide ? 2 : 1); k++) {
             float x = p.x + p.dx * p.leg[k], z = p.z + p.dz * p.leg[k], r = p.wide ? .6f : .95f;
@@ -1242,55 +1439,95 @@ void cityBuildView() {
     placeSign(CLINIC, "CLINIC", V3(.95f, 1, .95f), V3(.05f, .45f, .22f));
     placeSign(STATION, "TRAFFIC POLICE", V3(1, 1, 1), V3(.05f, .12f, .40f));
 }
-void cityDropView() {
+static std::vector<int> detailed;  // cells whose small parts exist now
+static void dropLists() {
     for (Cell &c : cells) {
-        for (GLuint l : c.ground)
-            if (l) glDeleteLists(l, 3);
-        for (GLuint l : c.extra)
-            if (l) glDeleteLists(l, 1);
-        if (c.wall) glDeleteLists(c.wall, 1);
-        if (c.glow) glDeleteLists(c.glow, 1);
-    }
-    cells.clear();
-    for (GLuint *b : baseList)
-        for (int k = 0; k < 2; k++) {
-            if (b[k]) glDeleteLists(b[k], 1);
-            b[k] = 0;
+        for (GLuint &l : c.ground) {
+            if (l) glDeleteLists(l, 5);
+            l = 0;
         }
+        for (GLuint *l : {&c.extra[0], &c.extra[1], &c.wall, &c.glow}) {
+            if (*l) glDeleteLists(*l, 1);
+            *l = 0;
+        }
+    }
+    for (GLuint *l : {&baseList[0], &baseList[1], &mapList}) {
+        if (*l) glDeleteLists(*l, 1);
+        *l = 0;
+    }
     for (GLuint &l : markList) {
         if (l) glDeleteLists(l, markCount);
         l = 0;
     }
-    markCount = (int)landmarks.size();
-    if (mapList) glDeleteLists(mapList, 2);
-    mapList = 0;
+}
+void cityDropView() {
+    dropLists();
+    for (GLuint *l : {&spanList[0], &spanList[1], &pierList[0], &pierList[1]}) {
+        if (*l) glDeleteLists(*l, 1);
+        *l = 0;
+    }
+    cells.clear();
+    detailed.clear();
+}
+void cityShiftView(float dx, float dz) {
+    V3 d(dx, 0, dz);
+    dropLists();
+    for (Cell &c : cells) {
+        c.x += dx;
+        c.z += dz;
+        for (Sign &s : c.signs) {
+            s.x += dx;
+            s.z += dz;
+        }
+    }
+    for (Support &s : supports) {
+        s.x += dx;
+        s.z += dz;
+    }
+    for (Post &p : posts) p.p = p.p + d;
+    for (RailPiece &r : rails) {
+        r.a = r.a + d;
+        r.b = r.b + d;
+        r.p = r.p + d;
+    }
 }
 
 // ---------- drawing ----------
 static void stream(const View &v) {  // small building parts exist only around the camera
     int made = 0;
     std::vector<Inst> d;
-    for (Cell &c : cells) {
-        float r = dist2d(c.x, c.z, v.eye.x, v.eye.z) - c.r;
-        if (c.detailed && r > 260) {
-            setDetail(c.batch, std::vector<Inst>());
+    size_t keep = 0;
+    for (int i : detailed) {
+        Cell &c = cells[i];
+        if (dist2d(c.x, c.z, v.eye.x, v.eye.z) - c.r > 260 || !c.detailed) {
+            if (c.detailed) setDetail(c.batch, std::vector<Inst>());
             c.detailed = false;
-        } else if (!c.detailed && r < 175 && made < 3) {
-            d.clear();
-            for (int id : c.towers) buildDetail(id, d);
-            setDetail(c.batch, d);
-            c.detailed = true;
-            made++;
-        }
+        } else
+            detailed[keep++] = i;
     }
+    detailed.resize(keep);
+    cellsNear(v.eye.x, v.eye.z, 175, [&](int i) {
+        Cell &c = cells[i];
+        float r = dist2d(c.x, c.z, v.eye.x, v.eye.z) - c.r;
+        if (c.detailed || r >= 175 || made > 2 || c.batch < 0) return;
+        d.clear();
+        for (int id : c.towers) buildDetail(id, d);
+        setDetail(c.batch, d);
+        c.detailed = true;
+        detailed.push_back(i);
+        made++;
+    });
 }
 void cityDrawDetails(const View &v) {
     if (modern) stream(v);
-    for (size_t i = 0; i < cells.size(); i++) {
-        if (!cellSeen(v, cells[i]) || dist2d(cells[i].x, cells[i].z, v.eye.x, v.eye.z) > 760) continue;
-        if (!cells[i].extra[modern]) extraList((int)i);
-        glCallList(cells[i].extra[modern]);
-    }
+    float far = std::max(760.f, v.fogEnd);
+    cellsNear(v.eye.x, v.eye.z, far, [&](int i) {
+        Cell &c = cells[i];
+        if (!cellSeen(v, c) || dist2d(c.x, c.z, v.eye.x, v.eye.z) > far) return;
+        if (strips[i].empty() && c.towers.empty() && cellFills[i].empty() && cellRails[i].empty() && cellNodes[i].empty() && cellDividers[i].empty() && cellSupports[i].empty()) return;
+        if (!c.extra[modern]) extraList(i);
+        glCallList(c.extra[modern]);
+    });
     if (!landmarks.empty()) {
         if (!markList[modern]) {
             markList[modern] = glGenLists((int)landmarks.size());
@@ -1300,6 +1537,8 @@ void cityDrawDetails(const View &v) {
                 glEndList();
             }
         }
+        for (const Landmark &m : landmarks)
+            if (m.kind == 5) drawPadma(m, v);
         for (size_t i = 0; i < landmarks.size(); i++)
             if (visible(v, landmarks[i].x, landmarks[i].z, 80) && dist2d(landmarks[i].x, landmarks[i].z, v.eye.x, v.eye.z) < 1400)
                 glCallList(markList[modern] + (int)i);
@@ -1321,8 +1560,9 @@ void cityDrawDetails(const View &v) {
     glEnd();
 }
 void cityDrawSigns(const View &v, float night) {
-    for (const Cell &c : cells) {
-        if (c.signs.empty() || dist2d(c.x, c.z, v.eye.x, v.eye.z) > c.r + 190 || !cellSeen(v, c)) continue;
+    cellsNear(v.eye.x, v.eye.z, 190, [&](int i) {
+        const Cell &c = cells[i];
+        if (c.signs.empty() || dist2d(c.x, c.z, v.eye.x, v.eye.z) > c.r + 190 || !cellSeen(v, c)) return;
         for (const Sign &s : c.signs) {
             float d = dist2d(s.x, s.z, v.eye.x, v.eye.z);
             if (d > 190 || !visible(v, s.x, s.z, 5)) continue;
@@ -1330,7 +1570,7 @@ void cityDrawSigns(const View &v, float night) {
             if (s.wide > 0 && (v.eye.x - s.x) * f.x + (v.eye.z - s.z) * f.z < 0) continue;
             drawSign(s, d, night);
         }
-    }
+    });
 }
 void cityDrawSignals(const View &v) {
     for (const Post &o : posts) {
@@ -1414,11 +1654,12 @@ static GLuint wallsOf(const Cell &c, bool lit) {
 }
 void cityDrawBuildings(const View &v, float night) {
     glEnable(GL_TEXTURE_2D);
-    for (Cell &c : cells)
-        if (!c.towers.empty() && cellSeen(v, c)) {
-            if (!c.wall) c.wall = wallsOf(c, false);
-            glCallList(c.wall);
-        }
+    cellsNear(v.eye.x, v.eye.z, v.fogEnd, [&](int i) {
+        Cell &c = cells[i];
+        if (c.towers.empty() || !cellSeen(v, c)) return;
+        if (!c.wall) c.wall = wallsOf(c, false);
+        glCallList(c.wall);
+    });
     glDisable(GL_TEXTURE_2D);
     cityDrawDetails(v);
     glDisable(GL_LIGHTING);
@@ -1431,11 +1672,12 @@ void cityDrawBuildings(const View &v, float night) {
         glBlendFunc(GL_ONE, GL_ONE);
         glDepthMask(GL_FALSE);
         glColor3f(night * .85f, night * .85f, night * .85f);
-        for (Cell &c : cells)
-            if (!c.towers.empty() && cellSeen(v, c)) {
-                if (!c.glow) c.glow = wallsOf(c, true);
-                glCallList(c.glow);
-            }
+        cellsNear(v.eye.x, v.eye.z, v.fogEnd, [&](int i) {
+            Cell &c = cells[i];
+            if (c.towers.empty() || !cellSeen(v, c)) return;
+            if (!c.glow) c.glow = wallsOf(c, true);
+            glCallList(c.glow);
+        });
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1447,8 +1689,9 @@ void cityDrawBuildings(const View &v, float night) {
 }
 void cityDrawShadows(const View &v, V3 s) {
     glBegin(GL_QUADS);
-    for (const Cell &c : cells) {
-        if (dist2d(c.x, c.z, v.eye.x, v.eye.z) > 260) continue;
+    cellsNear(v.eye.x, v.eye.z, 260, [&](int n) {
+        const Cell &c = cells[n];
+        if (dist2d(c.x, c.z, v.eye.x, v.eye.z) > 260) return;
         for (int id : c.towers) {
             const Tower &t = towers[id];
             V3 b = s * t.h, p[4];
@@ -1462,7 +1705,7 @@ void cityDrawShadows(const View &v, V3 s) {
             }
             for (int i = 0; i < 4; i++) glVertex3f(p[i].x + b.x, .15f, p[i].z + b.z);
         }
-    }
+    });
     glEnd();
 }
 
@@ -1481,57 +1724,67 @@ static void mapRoad(const RoadEdge &e, int pass) {
     glVertex2f(-(a.x - ox), a.z - oz);
 }
 void cityDrawMap(float x, float z, float range) {
-    if (!mapList) {
-        mapList = glGenLists(2);
-        glNewList(mapList, GL_COMPILE);
-        glColor3f(.40f, .42f, .44f);
-        glBegin(GL_QUADS);
-        glVertex2f(-mapX0, mapZ0);
-        glVertex2f(-mapX1, mapZ0);
-        glVertex2f(-mapX1, mapZ1);
-        glVertex2f(-mapX0, mapZ1);
-        glEnd();
-        for (int k = 0; k < 2; k++) {
-            const std::vector<float> &t = k ? lakes : greens;
-            if (k)
-                glColor3f(.20f, .50f, .62f);
-            else
-                glColor3f(.34f, .52f, .32f);
+    glColor3f(.40f, .42f, .44f);
+    glBegin(GL_QUADS);
+    glVertex2f(-mapX0, mapZ0);
+    glVertex2f(-mapX1, mapZ0);
+    glVertex2f(-mapX1, mapZ1);
+    glVertex2f(-mapX0, mapZ1);
+    glEnd();
+    if (range > 400) {  // the big map
+        if (!mapList) {
+            mapList = glGenLists(1);
+            glNewList(mapList, GL_COMPILE);
             glBegin(GL_TRIANGLES);
-            for (size_t i = 0; i + 1 < t.size(); i += 2) glVertex2f(-t[i], t[i + 1]);
+            for (int k = 0; k < 2; k++) {
+                const std::vector<float> &t = k ? lakes : greens;
+                if (k)
+                    glColor3f(.20f, .50f, .62f);
+                else
+                    glColor3f(.34f, .52f, .32f);
+                for (size_t i = 0; i + 1 < t.size(); i += 2) glVertex2f(-t[i], t[i + 1]);
+            }
             glEnd();
+            glBegin(GL_QUADS);
+            for (int pass = 1; pass <= 4; pass++)
+                for (const RoadEdge &e : roads) mapRoad(e, pass);
+            glEnd();
+            glEndList();
         }
-        glEndList();
-        glNewList(mapList + 1, GL_COMPILE);  // the streets, for the big map
-        glBegin(GL_QUADS);
-        for (int pass = 1; pass <= 4; pass++)
-            for (const RoadEdge &e : roads) mapRoad(e, pass);
-        glEnd();
-        glEndList();
-    }
-    glCallList(mapList);
-    if (range > 400) {
-        glCallList(mapList + 1);
+        glCallList(mapList);
         return;
     }
-    glBegin(GL_QUADS);
-    static std::vector<int> near;
+    static std::vector<int> near, here;
     near.clear();
-    for (size_t i = 0; i < cells.size(); i++)
-        if (dist2d(cells[i].x, cells[i].z, x, z) < cells[i].r + range)
-            for (const Strip &s : strips[i])
-                if (near.empty() || near.back() != s.e) near.push_back(s.e);
+    here.clear();
+    cellsNear(x, z, range, [&](int i) {
+        if (dist2d(cells[i].x, cells[i].z, x, z) > cells[i].r + range) return;
+        here.push_back(i);
+        for (const Strip &s : strips[i])
+            if (near.empty() || near.back() != s.e) near.push_back(s.e);
+    });
+    glBegin(GL_TRIANGLES);
+    for (int k = 0; k < 2; k++) {
+        const std::vector<float> &t = k ? lakes : greens;
+        if (k)
+            glColor3f(.20f, .50f, .62f);
+        else
+            glColor3f(.34f, .52f, .32f);
+        for (int c : here)
+            for (int i : k ? cells[c].water : cells[c].grass)
+                for (int e = 0; e < 6; e += 2) glVertex2f(-t[i + e], t[i + e + 1]);
+    }
+    glEnd();
+    glBegin(GL_QUADS);
     for (int pass = 1; pass <= 4; pass++)
         for (int e : near) mapRoad(roads[e], pass);
     glColor3f(.62f, .55f, .47f);
-    for (const Cell &c : cells) {
-        if (dist2d(c.x, c.z, x, z) > c.r + range) continue;
-        for (int id : c.towers)
+    for (int c : here)
+        for (int id : cells[c].towers)
             for (int i = 0; i < 4; i++) {
                 V3 p = onTower(towers[id], (i == 1 || i == 2 ? 1 : -1) * towers[id].hx, (i > 1 ? 1 : -1) * towers[id].hz);
                 glVertex2f(-p.x, p.z);
             }
-    }
     glEnd();
 }
 int cityCheckPosts() {  // counts everything upright that stands on a street, for --check

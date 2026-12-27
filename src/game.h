@@ -115,6 +115,8 @@ void eraseSave();
 const char *streetName();  // where the player is, empty in Port Calder
 void startPlay();
 void goToPlace(int i);  // an entry of spawnPlaces
+void keepNear();  // moves the zero point of the map to the player after a long way
+extern int shifts;
 void updateGame(const Input &in, float dt);
 void missionName(int i, std::string &name);
 std::vector<V3> routeTo(V3 from, V3 to);

@@ -56,6 +56,7 @@ extern bool modern;  // true while the shader path is drawing
 
 bool initRenderer();  // needs a GL context; false if shaders are not available
 int addBatch(const std::vector<Inst> &base, const std::vector<Inst> &detail, float x, float z, float r);
+void shiftBatches(float dx, float dz);
 void setDetail(int batch, const std::vector<Inst> &detail);  // replaces the small parts later on
 void clearBatches();
 int instanceCount();

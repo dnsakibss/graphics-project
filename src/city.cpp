@@ -10,11 +10,11 @@ std::vector<float> greens, lakes, realTrees;
 std::vector<Divider> dividers;
 std::vector<Fill> fills;
 static std::vector<std::vector<int>> fillCells;
-std::vector<std::vector<V3>> metro;
+std::vector<RailLine> railLines;
 std::vector<SpawnPlace> spawnPlaces;
 std::vector<Landmark> landmarks;
 std::vector<std::pair<int, std::string>> towerNames;
-float mapX0, mapZ0, mapX1, mapZ1;
+float mapX0, mapZ0, mapX1, mapZ1, originX, originZ;
 
 struct Place {
     std::string key;
@@ -25,7 +25,7 @@ static const float CELL = 32;
 static int cw, ch;
 static std::vector<std::vector<int>> roadCells;
 static int ww, wh;
-static std::vector<unsigned char> wet;  // one byte for every 4 x 4 m
+static std::vector<bool> wet;  // one for every 4 x 4 m
 static RouteField fields[4];
 static int fieldNext;
 
@@ -71,7 +71,8 @@ void cityClear() {
     places.clear();
     dividers.clear();
     fills.clear();
-    metro.clear();
+    railLines.clear();
+    originX = originZ = 0;
     spawnPlaces.clear();
     landmarks.clear();
     towerNames.clear();
@@ -131,7 +132,7 @@ static void findCore() {  // peel off dead ends, then keep what can be driven to
 static void fillWater() {
     ww = (int)((mapX1 - mapX0) / 4) + 1;
     wh = (int)((mapZ1 - mapZ0) / 4) + 1;
-    wet.assign(ww * wh, 0);
+    wet.assign((size_t)ww * wh, false);
     for (size_t i = 0; i + 5 < lakes.size(); i += 6) {
         const float *t = &lakes[i];
         float x0 = std::min(t[0], std::min(t[2], t[4])), x1 = std::max(t[0], std::max(t[2], t[4])),
@@ -146,7 +147,7 @@ static void fillWater() {
                     pos += c > 0;
                     neg += c < 0;
                 }
-                if (!pos || !neg) wet[j * ww + k] = 1;
+                if (!pos || !neg) wet[(size_t)j * ww + k] = true;
             }
     }
     for (const RoadEdge &e : roads)  // streets and their pavements stay dry
@@ -154,7 +155,7 @@ static void fillWater() {
             for (float s = -e.half - 3; s <= e.half + 3; s += 2) {
                 float x = nodes[e.a].x + e.dx * t + e.dz * s, z = nodes[e.a].z + e.dz * t - e.dx * s;
                 int k = (int)((x - mapX0) / 4), j = (int)((z - mapZ0) / 4);
-                if (!e.deck && k >= 0 && j >= 0 && k < ww && j < wh) wet[j * ww + k] = 0;
+                if (!e.deck && k >= 0 && j >= 0 && k < ww && j < wh) wet[(size_t)j * ww + k] = false;
             }
 }
 static void groupSignals() {  // lights of one big junction change together
@@ -210,7 +211,7 @@ bool cityLoad(const std::string &path) {
     if (f.b.size() < 40 || std::memcmp(&f.b[0], "CITY", 4)) return false;
     f.p = 4;
     int version = f.get<int>();
-    if (version != 1 && version != 2) return false;
+    if (version < 1 || version > 3) return false;
     cityHand = f.get<int>() ? 1 : -1;
     mapX0 = f.get<float>();
     mapZ0 = f.get<float>();
@@ -305,12 +306,13 @@ bool cityLoad(const std::string &path) {
         }
         for (int n = f.count(8) * 2; n > 0; n--) realTrees.push_back(f.get<float>());
         for (int n = f.count(4); n > 0; n--) {
-            std::vector<V3> line;
-            for (int m = f.count(8); m > 0; m--) {
-                float x = f.get<float>();
-                line.push_back(V3(x, 13.2f, f.get<float>()));
+            RailLine line;
+            line.kind = version > 2 ? f.get<unsigned char>() : 0;
+            for (int m = f.count(version > 2 ? 12 : 8); m > 0; m--) {
+                float x = f.get<float>(), y = version > 2 ? f.get<float>() : 13.2f;
+                line.p.push_back(V3(x, y, f.get<float>()));
             }
-            metro.push_back(line);
+            railLines.push_back(line);
         }
         for (int n = f.count(11); n > 0; n--) {
             SpawnPlace p;
@@ -398,6 +400,57 @@ bool cityLoad(const std::string &path) {
     return true;
 }
 
+void cityShift(float dx, float dz) {
+    auto pairs = [&](std::vector<float> &v) {
+        for (size_t i = 0; i + 1 < v.size(); i += 2) {
+            v[i] += dx;
+            v[i + 1] += dz;
+        }
+    };
+    V3 d(dx, 0, dz);
+    originX -= dx;
+    originZ -= dz;
+    mapX0 += dx;
+    mapX1 += dx;
+    mapZ0 += dz;
+    mapZ1 += dz;
+    for (RoadNode &n : nodes) {
+        n.x += dx;
+        n.z += dz;
+    }
+    for (Tower &t : towers) {
+        t.x += dx;
+        t.z += dz;
+    }
+    pairs(greens);
+    pairs(lakes);
+    pairs(realTrees);
+    for (Place &p : places) {
+        p.x += dx;
+        p.z += dz;
+    }
+    for (SpawnPlace &p : spawnPlaces) {
+        p.x += dx;
+        p.z += dz;
+    }
+    for (Divider &q : dividers) {
+        q.a = q.a + d;
+        q.b = q.b + d;
+    }
+    for (Fill &f : fills)
+        for (V3 &p : f.p) p = p + d;
+    for (RailLine &l : railLines)
+        for (V3 &p : l.p) p = p + d;
+    for (Landmark &m : landmarks) {
+        m.x += dx;
+        m.z += dz;
+        for (V3 &p : m.ring) p = p + d;
+        for (V3 &p : m.top) p = p + d;
+    }
+    for (RouteField &f : fields) f.to = f.to + d;
+    cityShiftView(dx, dz);
+}
+
 // ---------- questions about the streets ----------
 Way wayOf(int d) {
     const RoadEdge &e = roads[d >> 1];
@@ -415,6 +468,17 @@ Way wayOf(int d) {
 }
 static float deckY(const RoadEdge &e, float t) {
     return mix(nodes[e.a].y, nodes[e.b].y, clampf(t / e.len, 0, 1));
+}
+float roadsAround(float x, float z, float r) {
+    float sum = 0;
+    for (int j = cellAt(z - r, mapZ0, ch); j <= cellAt(z + r, mapZ0, ch); j++)
+        for (int i = cellAt(x - r, mapX0, cw); i <= cellAt(x + r, mapX0, cw); i++)
+            for (int k : roadCells[j * cw + i]) {
+                const RoadEdge &e = roads[k];
+                float mx = (nodes[e.a].x + nodes[e.b].x) / 2, mz = (nodes[e.a].z + nodes[e.b].z) / 2;
+                if (e.half >= 2.9f && cellAt(mx, mapX0, cw) == i && cellAt(mz, mapZ0, ch) == j) sum += std::min(e.len, 2 * r);
+            }
+    return sum;
 }
 int nearRoad(float x, float z, float y, float *at, float *side, int minRank, bool groundOnly) {
     int ci = cellAt(x, mapX0, cw), cj = cellAt(z, mapZ0, ch), best = -1;
@@ -527,7 +591,7 @@ V3 cityPlace(const char *key) {
 }
 bool cityWater(float x, float z) {
     int k = (int)((x - mapX0) / 4), j = (int)((z - mapZ0) / 4);
-    return x > mapX0 && z > mapZ0 && k < ww && j < wh && wet[j * ww + k];
+    return x > mapX0 && z > mapZ0 && k < ww && j < wh && wet[(size_t)j * ww + k];
 }
 float roadGap(float x, float z, float top) {
     float best = 99;
@@ -630,7 +694,7 @@ const char *streetAt(float x, float z, float y) {
 
 // ---------- routes ----------
 static float wayCost(const Way &w) {
-    return w.len * (w.wrong ? 5.f : 1.f) * (w.e->rank < 2 ? 1.6f : w.e->rank == 2 ? 1.2f : 1.f);
+    return w.len * (w.wrong ? 5.f : 1.f) * (w.e->rank < 2 ? 1.6f : w.e->rank > 5 ? .7f : w.e->rank == 2 ? 1.2f : 1.f);
 }
 float walkway(const RoadEdge &e) {
     return e.rank > 1 ? 1.9f : .5f;
@@ -641,7 +705,7 @@ const RouteField &routeField(V3 to, float reach) {
     RouteField &f = fields[fieldNext++ % 4];
     f.ok = true;
     f.to = to;
-    f.reach = reach;
+    f.reach = reach * 1.5f;  // some to spare, or it is worked out again and again on the way to a far place
     f.d.assign(nodes.size(), 1e9f);
     typedef std::pair<float, int> Q;
     std::priority_queue<Q, std::vector<Q>, std::greater<Q>> q;
@@ -657,7 +721,7 @@ const RouteField &routeField(V3 to, float reach) {
     while (!q.empty()) {
         Q c = q.top();
         q.pop();
-        if (c.first > reach) break;
+        if (c.first > f.reach) break;
         if (c.first > f.d[c.second]) continue;
         for (int d : nodes[c.second].out) {
             Way w = wayOf(d ^ 1);  // towards this node
@@ -708,7 +772,7 @@ std::vector<V3> cityRoute(V3 a, V3 b) {
         const RoadEdge &q = roads[e];
         float ca = t * (q.oneway ? 5 : 1) + f[q.a], cb = q.len - t + f[q.b];
         int n = ca < cb ? q.a : q.b;
-        for (int i = 0; i < 5000 && f[n] < 1e8f; i++) {
+        for (int i = 0; i < 30000 && f[n] < 1e8f; i++) {
             r.push_back(V3(nodes[n].x, nodes[n].y, nodes[n].z));
             int m = -1;
             float s = f[n] - .001f;

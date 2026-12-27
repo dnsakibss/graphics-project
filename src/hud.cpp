@@ -220,7 +220,7 @@ static void controls(float x, float y, float s) {
                                  {"1 to 6, or wheel", "Choose a weapon"},
                                  {"X", "Reload"},
                                  {"H", "Horn"},
-                                 {"M", "City map"},
+                                 {"M", "Map near you, then the whole map"},
                                  {"J", "Go to a place in the city"},
                                  {"R / V", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},
@@ -345,6 +345,8 @@ static void weatherButtons(float W) {
 }
 // The list of places to go to, one column for each part of the city.
 int placeMenu = -1;
+bool bigMapWhole = false;
+bool longMap() { return cityOn && mapZ1 - mapZ0 > 30000; }
 static const float PB_W = 178, PB_H = 34;
 static bool placeBox(int i, float W, float H, float *x, float *y, float *cw) {
     std::vector<std::string> groups;
@@ -458,11 +460,16 @@ void drawHud(int w, int h, bool bigMap) {
         glPushMatrix();
         glTranslatef(W / 2, H / 2, 0);
         glScalef(k, k, 1);
-        float z = 1;
+        float z = 1, midX = (mapX0 + mapX1) / 2, midZ = (mapZ0 + mapZ1) / 2;
         if (cityOn) {
-            z = 1.04f * std::max(mapZ1 - mapZ0, mapX1 - mapX0) / 800;
+            if (longMap() && !bigMapWhole) {
+                z = 9500 / 800.f;
+                midX = G.pl.x;
+                midZ = G.pl.z;
+            } else
+                z = 1.04f * std::max(mapZ1 - mapZ0, mapX1 - mapX0) / 800;
             glScalef(1 / z, 1 / z, 1);
-            glTranslatef((mapX0 + mapX1) / 2, -(mapZ0 + mapZ1) / 2, 0);
+            glTranslatef(midX, -midZ, 0);
         } else
             glTranslatef(CITY / 2, -CITY / 2, 0);
         mapWorld(9999);
@@ -477,7 +484,8 @@ void drawHud(int w, int h, bool bigMap) {
             }
             std::vector<V3> used;  // x, y, half a width: no name covers another
             auto name = [&](float x, float zz, const char *s, V3 c, float size) {
-                float sx = W / 2 + (-x + (mapX0 + mapX1) / 2) * k / z, sy = H / 2 + (zz - (mapZ0 + mapZ1) / 2) * k / z, tw = textW(s, size) / 2 + 4;
+                float sx = W / 2 + (-x + midX) * k / z, sy = H / 2 + (zz - midZ) * k / z, tw = textW(s, size) / 2 + 4;
+                if (sx < 330 || sx > W - 10 || sy < 90 || sy > H - 20) return;
                 for (const V3 &u : used)
                     if (std::fabs(u.x - sx) < u.z + tw && std::fabs(u.y - sy) < 17) return;
                 used.push_back(V3(sx, sy, tw));

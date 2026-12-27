@@ -146,7 +146,8 @@ static void updateCamera(float dt) {
     }
     view.right = norm(cross(view.fwd, V3(0, 1, 0)));
     view.up = cross(view.right, view.fwd);
-    view.fogEnd = mix(cityOn ? mix(720.f, 340.f, G.rain) : mix(1150.f, 430.f, G.rain), 105.f, G.fog);
+    float open = cityOn && mapZ1 - mapZ0 > 30000 ? 1 - smooth(-12500, -9500, view.eye.z + originZ) : 0;  // over the fields and the river one sees far
+    view.fogEnd = mix(cityOn ? mix(mix(720.f, 1500.f, open), 340.f, G.rain) : mix(1150.f, 430.f, G.rain), 105.f, G.fog);
     view.fogStart = mix(mix(140.f, 20.f, G.rain), -12.f, G.fog);
 }
 static void drawSky(const Light &L) {
@@ -651,8 +652,8 @@ struct Was {
     float yaw;
     int frame;
 };
+static std::map<const void *, Was> was;
 static void queueMovers() {
-    static std::map<const void *, Was> was;
     static int frameNo = 0;
     struct Near {
         float d;
@@ -985,7 +986,12 @@ static void keyDown(unsigned char k, int, int) {
         return;
     }
     if (k == 'm') {
-        bigMap = !bigMap;
+        if (bigMap && longMap() && !bigMapWhole)  // the second press shows the whole route
+            bigMapWhole = true;
+        else {
+            bigMap = !bigMap;
+            bigMapWhole = false;
+        }
         applyCursor();
     }
     if (k == 'g' && shaders) {
@@ -1105,6 +1111,14 @@ static void nap() {  // one millisecond
 static void windowStatus(int st) {
     hidden = st == GLUT_HIDDEN || st == GLUT_FULLY_COVERED;
 }
+static void stayNear() {
+    V3 before(originX, 0, originZ);
+    keepNear();
+    V3 d = before - V3(originX, 0, originZ);
+    if (len(d) < 1) return;
+    view.eye = view.eye + d;
+    for (auto &w : was) w.second.at = w.second.at + d;
+}
 static void frame() {
     static double due = 0;
     double now = seconds(), gap = hidden ? .05 : limit60 ? 1 / 60.5 : .002;  // .002: only so that no step is empty
@@ -1115,6 +1129,7 @@ static void frame() {
     due = std::max(due + gap, now);
     float dt = clampf((float)(now - lastTime), 0, .1f);
     lastTime = now;
+    stayNear();
     int n = std::max(1, (int)std::ceil(dt / .0168f));
     for (int i = 0; i < n; i++) step(dt / n);
     updateCamera(dt);
@@ -1138,8 +1153,24 @@ static void runBot() {
     float t0 = 0;
     Mode lm = M_PLAY;
     int limit = std::getenv("MINUTES") ? std::atoi(std::getenv("MINUTES")) : 45, every = std::getenv("TRACE") ? 300 : 6000;
+    int drive = std::getenv("DRIVE") ? std::atoi(std::getenv("DRIVE")) : -1;  // only drives to this place of the list
+    if (std::getenv("FROM")) {
+        G.pl.car = 0;
+        G.cars[0].ai = AI_PLAYER;
+        G.cars[0].occupied = true;
+        goToPlace(std::atoi(std::getenv("FROM")));
+    }  // and starts there, in the car
     for (int i = 0; i < 60 * 60 * limit && G.mission < missionCount(); i++) {
+        if (drive >= 0 && drive < (int)spawnPlaces.size()) {
+            const SpawnPlace &s = spawnPlaces[drive];
+            G.goal.pos = V3(s.x, s.name.find("Padma Bridge") == 0 ? 32 : 0, s.z);
+            if (dist2d(G.pl.x, G.pl.z, s.x, s.z) < 40) {
+                std::printf("reached %s after %.0f s, %d shifts of the zero point, %d resets\n", s.name.c_str(), G.time, shifts, botResets);
+                return;
+            }
+        }
         step(1 / 60.f);
+        keepNear();
         if (i % every == every - 1) {
             int a = 0, st = 0;
             for (const Car &c : G.cars)
@@ -1148,7 +1179,7 @@ static void runBot() {
                     st += c.speed() < .3f;
                 }
             std::printf("    .. %.0fs at (%.0f,%.0f) %.0f m/s car %d heat %.1f, goal %.0f m, traffic %d, %d stopped\n", G.time,
-                        G.pl.x, G.pl.z, G.pl.car < 0 ? 0 : G.cars[G.pl.car].speed(), G.pl.car, G.heat, dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z), a, st);
+                        G.pl.x + originX, G.pl.z + originZ, G.pl.car < 0 ? 0 : G.cars[G.pl.car].speed(), G.pl.car, G.heat, dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z), a, st);
         }
         if (G.mode != lm) {
             if (G.mode != M_PLAY)
@@ -1183,6 +1214,7 @@ static void runBot() {
 static void runCheck() {
     cityCheckPosts();
     int blocked = 0, border = 0, steps = 0, all = 0;
+    bool list = std::getenv("ALL") != 0;
     for (size_t i = 0; i < roads.size(); i++)
         for (int r = 0; r < (roads[i].oneway ? 1 : 2); r++) {
             Way w = wayOf((int)i * 2 + r);
@@ -1194,9 +1226,9 @@ static void runCheck() {
                 bool hit = pushOut(x, z, .95f, h + .5f, 0) && dist2d(x, z, p.x, p.z) > .15f;
                 bool rim = p.x < mapX0 + 8 || p.x > mapX1 - 8 || p.z < mapZ0 + 8 || p.z > mapZ1 - 8;
                 border += hit && rim;
-                if (hit && !rim && ++blocked % 211 == 3)
+                if (hit && !rim && (++blocked % 211 == 3 || list))
                     std::printf("blocked street %d rank %d deck %d at (%.0f,%.0f) y %.1f by %.1f m\n", (int)i, w.e->rank, w.e->deck, p.x, p.z, h, dist2d(x, z, p.x, p.z));
-                if (std::fabs(h - last) > .8f && ++steps < 8)
+                if (std::fabs(h - last) > .8f && (++steps < 8 || list))
                     std::printf("step on street %d at (%.0f,%.0f) from %.1f to %.1f, road %.1f\n", (int)i, p.x, p.z, last, h, p.y);
                 last = h;
             }
@@ -1387,10 +1419,12 @@ int main(int argc, char **argv) {
                 c->vx = r.x * 13;
                 c->vz = r.z * 13;
             }
+            stayNear();
             step(1 / 60.f);
             updateCamera(1 / 60.f);
         }
         bigMap = map;
+        bigMapWhole = std::getenv("WHOLE") != 0;
         if (std::getenv("DBG")) std::printf("y %.3f ground %.3f\n", G.pl.y, groundH(G.pl.x, G.pl.z));
         airView = s == "air" ? pick : 0;  // from above, --car N metres up
         if (s == "cars" || s == "lamps") {
