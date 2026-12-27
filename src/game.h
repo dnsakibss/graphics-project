@@ -84,6 +84,22 @@ extern const char *const WEATHER_NAMES[W_KINDS];
 extern int weather;  // what the player asked for, kept between games
 void setWeather(int kind);
 void moveWeather(float dt, bool atOnce = false);
+enum Turn { T_AHEAD, T_LEFT, T_RIGHT, T_KEEP_LEFT, T_KEEP_RIGHT, T_BACK };
+struct Gps {  // a place locked on the big map
+    bool on = false;
+    V3 pos;
+    std::string name;
+    std::vector<V3> route;
+    std::vector<int> ids;     // the junction at each point of the route, -1 at its ends
+    std::vector<float> left;  // metres from each point to the target
+    int at = 0;               // the player is between this point and the next
+    V3 here;                  // the closest point of the route
+    float metres = 0;         // still to go
+    int turn = T_AHEAD;       // what comes next, in turnIn metres, into which street
+    float turnIn = 0, wait = 0;
+    std::string street;
+    int searches = 0;  // how often the player left the route
+};
 struct Game {
     Mode mode = M_TITLE;
     float modeTime = 0, clock = 17.2f, time = 0, rain = 0, cloud = 0, fog = 0, shake = 0;
@@ -101,6 +117,7 @@ struct Game {
     bool bannerGood = true;
     std::string bannerTitle, bannerSub, sayWho, sayText, note, prompt;
     Objective goal;
+    Gps gps;
     int gigPay = 0;
     float camYaw = PI, camPitch = .16f;  // set by the camera, used for aiming and walking
     V3 eye, ahead;                       // the camera: shots go where the cross points
@@ -120,6 +137,12 @@ extern int shifts;
 void updateGame(const Input &in, float dt);
 void missionName(int i, std::string &name);
 std::vector<V3> routeTo(V3 from, V3 to);
+// gps.cpp
+bool gpsLock(V3 click, float slack);  // slack: how exact the click is, in metres. False if no street leads there
+void gpsOff();
+void gpsUpdate(float dt);
+void gpsShift(V3 d);
+std::vector<V3> gpsLine();  // what is left of the way
 extern int botResets;
 Input botInput();  // --bot: plays the missions by itself, used for testing
 int missionCount();

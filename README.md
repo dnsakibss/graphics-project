@@ -26,6 +26,10 @@ The Padma Bridge
 
 Port Calder, the invented city
 
+![The big map with a purple GPS route to a pin](docs/map-gps.jpg)
+
+The map with the GPS locked on a place
+
 ## What is in it
 
 - One joined map, 21.8 by 47.2 km, from Mirpur and the Savar road through Dhaka and Keraniganj, down the expressway to Mawa and over the Padma Bridge to Jajira
@@ -33,6 +37,7 @@ Port Calder, the invented city
 - Maps of Kuril, Chattogram and Sylhet, and one invented city
 - A list of 49 places to go to at once (press J)
 - 15 detailed car models, plus CNGs, cycle rickshaws and city buses
+- A map that zooms from the whole region down to single buildings, and a GPS that shows the way and says the next turn
 - Five story jobs on each map, then endless timed deliveries
 - Traffic, traffic lights, pedestrians and police who chase you
 - Day and night, road reflections, glowing signs and real-time shadows
@@ -60,6 +65,7 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | X | Reload |
 | H | Horn |
 | M | Map of the area around you, press again for the whole map |
+| On the map | Mouse wheel or + and - zoom, drag or the arrow keys move it. Double-click a place to lock the GPS on it, double-click the pin to remove it |
 | J | List of places to go to: click one, or use the arrow keys and Enter |
 | R | Next radio station, in a car |
 | V | Sound on or off |
@@ -74,6 +80,7 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 ## How it plays
 
 - Walk into the amber beacon outside the courier office to start a job. There are five story jobs, then endless timed deliveries.
+- Double-click anywhere on the map to lock the GPS there. The purple line shows the way, the box above the small map says the next turn, and leaving the route gives you a new one. The GPS switches off when you arrive. While it is on, it replaces the line to the current job, whose amber dot stays on the map.
 - Taking occupied cars, hitting people and using weapons in public raise your heat. The police then chases you, and shoots back if you fire guns.
 - Gun shops are the orange squares on the map. Walk up to the table and press E. They sell a pistol, a submachine gun, a shotgun, an assault rifle and a scoped rifle, and ammo for each. All of them are invented models. You start with enough money for the pistol.
 - To lose the patrol, stay out of sight for a while, or stop under the respray garage canopy ($100, which also repairs the car).
@@ -160,6 +167,7 @@ You wear a black leather jacket, everyone else has everyday clothes. Bodies walk
 | `src/game.cpp` | Driving physics, traffic, pedestrians, patrol and jobs |
 | `src/people.cpp` | The bodies: walking, running, aiming, falling and getting up |
 | `src/guns.cpp` | The guns' data and models, and the gun shops |
+| `src/gps.cpp` | The GPS: finding the way, following it and the next turn |
 | `src/hud.cpp` | Map, meters, text and menus |
 
 Good first changes: car speed and grip in the `SPEC` table (`cars.cpp`), jobs in `writeMissions()` (`game.cpp`), and which district goes where in `zoneOf()` (`world.cpp`).

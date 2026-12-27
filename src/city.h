@@ -108,7 +108,7 @@ struct RouteField {
 };
 const RouteField &routeField(V3 target, float reach = 1e9f);  // reach: no further than this from the target
 int nextWay(int d, const RouteField *field, int minRank, Rng &g);
-std::vector<V3> cityRoute(V3 from, V3 to);
+std::vector<V3> cityRoute(V3 from, V3 to, std::vector<int> *ids = 0);  // ids: the node at each point, -1 at the ends
 int citySignal(int d, float t);  // light at the end of a street: 0 green, 1 amber, 2 red
 
 // cityview.cpp

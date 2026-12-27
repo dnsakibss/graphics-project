@@ -1,7 +1,7 @@
 // Everything drawn flat on the screen: map, meters, messages, title and pause screens.
 #include "hud.h"
 #include "city.h"
-static const V3 AMBER(1, .72f, .25f), TEAL(.30f, .85f, .82f), CREAM(.98f, .95f, .88f), CORAL(1, .42f, .32f);
+static const V3 AMBER(1, .72f, .25f), TEAL(.30f, .85f, .82f), CREAM(.98f, .95f, .88f), CORAL(1, .42f, .32f), VIOLET(.74f, .46f, 1);
 static float textW(const char *s, float size) {
     float w = 0;
     for (; *s; s++) w += glutStrokeWidth(GLUT_STROKE_ROMAN, *s);
@@ -109,17 +109,33 @@ static void portMap() {
         }
     glEnd();
 }
-static void mapWorld(float range) {
+static void mapWorld(float x, float z, float range) {
     if (cityOn)
-        cityDrawMap(G.pl.x, G.pl.z, range);
+        cityDrawMap(x, z, range);
     else
         portMap();
-    std::vector<V3> r = routeTo(V3(G.pl.x, G.pl.y, G.pl.z), G.goal.pos);
-    glLineWidth(5 * hudScale);
-    col(AMBER);
-    glBegin(GL_LINE_STRIP);
-    for (size_t i = 0; i < r.size(); i++) glVertex2f(-r[i].x, r[i].z);
-    glEnd();
+    std::vector<V3> r = G.gps.on ? gpsLine() : routeTo(V3(G.pl.x, G.pl.y, G.pl.z), G.goal.pos);  // a locked GPS comes first
+    for (int pass = G.gps.on ? 0 : 1; pass < 2; pass++) {
+        glLineWidth((pass ? 5 : 8) * hudScale);
+        col(!pass ? V3(.16f, .06f, .26f) : G.gps.on ? VIOLET : AMBER);
+        glBegin(GL_LINE_STRIP);
+        for (size_t i = 0; i < r.size(); i++) glVertex2f(-r[i].x, r[i].z);
+        glEnd();
+    }
+}
+static void pin(float x, float y, float s) {  // its point stands on the place
+    for (int k = 0; k < 2; k++) {
+        V3 c = k ? VIOLET : V3(.10f, .03f, .17f);
+        float e = k ? 1 : 1.3f;
+        glColor3f(c.x, c.y, c.z);
+        glBegin(GL_TRIANGLES);
+        glVertex2f(x, y - (k ? 0 : .3f) * 6 * s);
+        glVertex2f(x + 5.4f * e * s, y + 11 * s);
+        glVertex2f(x - 5.4f * e * s, y + 11 * s);
+        glEnd();
+        disc(x, y + 13 * s, 6 * e * s, c, 1, 20);
+    }
+    disc(x, y + 13 * s, 2.4f * s, CREAM, 1, 14);
 }
 static void mapDots(float s) {
     for (const Car &c : G.cars)
@@ -137,6 +153,13 @@ static void mapDots(float s) {
         disc(-G.goal.pos.x, G.goal.pos.z, 6.5f * s, V3(.1f, .1f, .1f), .8f, 16);
         disc(-G.goal.pos.x, G.goal.pos.z, 5 * s, AMBER, 1, 16);
     }
+}
+static void rimDot(V3 p, V3 c, float cx, float cy, float R, float k) {  // the way to a place beyond the small map
+    float dx = p.x - G.pl.x, dz = p.z - G.pl.z;
+    if (std::sqrt(dx * dx + dz * dz) * k <= R - 4) return;
+    float a = std::atan2(dz, -dx) - G.camYaw;
+    disc(cx + std::cos(a) * R, cy + std::sin(a) * R, 8, V3(.05f, .06f, .08f), .9f, 16);
+    disc(cx + std::cos(a) * R, cy + std::sin(a) * R, 6, c, 1, 16);
 }
 static void arrow(float x, float y, float yaw, float s) {
     glPushMatrix();
@@ -174,16 +197,19 @@ static void miniMap(float cx, float cy, float R) {
     glScalef(k, k, 1);
     glRotatef(-deg(G.camYaw), 0, 0, 1);
     glTranslatef(G.pl.x, -G.pl.z, 0);
-    mapWorld(k > 0 ? R / k : 0);
+    mapWorld(G.pl.x, G.pl.z, R / k);
     mapDots(1.2f);
+    if (G.gps.on) {
+        glPushMatrix();
+        glTranslatef(-G.gps.pos.x, G.gps.pos.z, 0);
+        glRotatef(deg(G.camYaw), 0, 0, 1);  // upright, however the map turns
+        pin(0, 0, 1.2f);
+        glPopMatrix();
+    }
     glPopMatrix();
     glDisable(GL_STENCIL_TEST);
-    float dx = G.goal.pos.x - G.pl.x, dz = G.goal.pos.z - G.pl.z;
-    if (G.goal.on && std::sqrt(dx * dx + dz * dz) * k > R - 4) {
-        float a = std::atan2(dz, -dx) - G.camYaw;
-        disc(cx + std::cos(a) * R, cy + std::sin(a) * R, 8, V3(.05f, .06f, .08f), .9f, 16);
-        disc(cx + std::cos(a) * R, cy + std::sin(a) * R, 6, AMBER, 1, 16);
-    }
+    if (G.goal.on) rimDot(G.goal.pos, AMBER, cx, cy, R, k);
+    if (G.gps.on) rimDot(G.gps.pos, VIOLET, cx, cy, R, k);
     arrow(cx, cy, G.pl.yaw - G.camYaw, 8);
     float a = PI / 2 - G.camYaw;
     text(cx + std::cos(a) * (R - 2), cy + std::sin(a) * (R - 2) - 6, 13, "N", CREAM, 1, 1);
@@ -220,7 +246,7 @@ static void controls(float x, float y, float s) {
                                  {"1 to 6, or wheel", "Choose a weapon"},
                                  {"X", "Reload"},
                                  {"H", "Horn"},
-                                 {"M", "Map near you, then the whole map"},
+                                 {"M", "Map, zoom and GPS"},
                                  {"J", "Go to a place in the city"},
                                  {"R / V", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},
@@ -347,6 +373,138 @@ static void weatherButtons(float W) {
 int placeMenu = -1;
 bool bigMapWhole = false;
 bool longMap() { return cityOn && mapZ1 - mapZ0 > 30000; }
+// The part of the world on the big map: its centre and how many metres 800 map units cover.
+static float mvX, mvZ, mvRange = 800;
+static float wholeRange() { return cityOn ? 1.04f * std::max(mapZ1 - mapZ0, mapX1 - mapX0) : 800; }
+static float mapUnits(int h, float u) { return (h / u - 80) / mvRange; }  // HUD units per metre
+static V3 mapPoint(float x, float y, int w, int h) {
+    float u = hudUnit(w, h), k = mapUnits(h, u);
+    return V3(mvX - (x - w / 2.f) / u / k, 0, mvZ + (h / 2.f - y) / u / k);
+}
+static void mapKeep() {  // some of the map always stays in sight
+    mvX = cityOn ? clampf(mvX, mapX0, mapX1) : clampf(mvX, 0, CITY);
+    mvZ = cityOn ? clampf(mvZ, mapZ0, mapZ1) : clampf(mvZ, 0, CITY);
+}
+void mapReset() {
+    bool near = longMap() && !bigMapWhole;
+    mvRange = near ? 9500 : wholeRange();
+    mvX = near ? G.pl.x : cityOn ? (mapX0 + mapX1) / 2 : CITY / 2;
+    mvZ = near ? G.pl.z : cityOn ? (mapZ0 + mapZ1) / 2 : CITY / 2;
+}
+void mapCentre() {
+    mvX = G.pl.x;
+    mvZ = G.pl.z;
+}
+void mapZoom(float by, float x, float y, int w, int h) {
+    V3 a = mapPoint(x, y, w, h);
+    mvRange = clampf(mvRange * by, cityOn ? 300.f : 160.f, wholeRange());
+    V3 b = mapPoint(x, y, w, h);
+    mvX += a.x - b.x;
+    mvZ += a.z - b.z;
+    mapKeep();
+}
+void mapPan(float dx, float dy, int w, int h) {
+    float u = hudUnit(w, h), k = mapUnits(h, u);
+    mvX += dx / u / k;
+    mvZ += dy / u / k;
+    mapKeep();
+}
+void mapShift(V3 d) {
+    mvX += d.x;
+    mvZ += d.z;
+}
+static const float MB = 44;
+static float mapButtonY(int i, float H) { return H / 2 + 50 - i * (MB + 8); }
+int mapButtonAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h);
+    x /= u;
+    y = (h - y) / u;
+    for (int i = 0; i < 3; i++)
+        if (x > w / u - 24 - MB && x < w / u - 24 && y > mapButtonY(i, h / u) && y < mapButtonY(i, h / u) + MB) return i;
+    return -1;
+}
+void mapPick(float x, float y, int w, int h) {
+    float u = hudUnit(w, h), k = mapUnits(h, u);
+    V3 p = mapPoint(x, y, w, h);
+    if (G.gps.on) {  // on the pin, from its point to its round head
+        float dx = (p.x - G.gps.pos.x) * k, dy = (p.z - G.gps.pos.z) * k;
+        if (std::fabs(dx) < 20 && dy > -18 && dy < 42) {
+            gpsOff();
+            return;
+        }
+    }
+    if (!gpsLock(p, 16 / k)) {
+        G.note = "No street leads there";
+        G.noteTime = 3;
+    }
+}
+static void mapButtons(float W, float H) {
+    for (int i = 0; i < 3; i++) {
+        float x = W - 24 - MB, y = mapButtonY(i, H), cx = x + MB / 2, cy = y + MB / 2;
+        rect(x, y, MB, MB, V3(.05f, .08f, .10f), .9f);
+        if (i < 2) rect(cx - 10, cy - 1.8f, 20, 3.6f, CREAM, 1);
+        if (!i) rect(cx - 1.8f, cy - 10, 3.6f, 20, CREAM, 1);
+        if (i == 2) arrow(cx, cy, 0, 9);
+    }
+}
+static void distText(char *b, size_t n, float m) {
+    if (m < 995)
+        std::snprintf(b, n, "%d m", (int)(m < 100 ? m / 10 + .5f : m / 50 + .5f) * (m < 100 ? 10 : 50));
+    else
+        std::snprintf(b, n, "%.1f km", m / 1000);
+}
+static void turnSign(float x, float y, int t) {  // an arrow of about 40 by 40 units
+    std::vector<V3> p;
+    float s = t == T_LEFT || t == T_KEEP_LEFT ? -1.f : 1.f;
+    p.push_back(V3(t == T_AHEAD ? 0 : -7 * s, -17, 0));
+    if (t == T_AHEAD)
+        p.push_back(V3(0, 7, 0));
+    else if (t == T_LEFT || t == T_RIGHT) {
+        p.push_back(V3(-7 * s, 6, 0));
+        p.push_back(V3(6 * s, 6, 0));
+    } else if (t == T_BACK) {
+        for (int i = 0; i <= 10; i++) p.push_back(V3(-std::cos(i * PI / 10) * 7, 5 + std::sin(i * PI / 10) * 8, 0));
+        p.push_back(V3(7, -5, 0));
+    } else {
+        p.push_back(V3(-7 * s, -4, 0));
+        p.push_back(V3(4 * s, 9, 0));
+    }
+    V3 e = p.back(), d = norm(e - p[p.size() - 2]), n(-d.y, d.x, 0);
+    glLineWidth(5.5f * hudScale);
+    glColor3f(CREAM.x, CREAM.y, CREAM.z);
+    glBegin(GL_LINE_STRIP);
+    for (const V3 &q : p) glVertex2f(x + q.x, y + q.y);
+    glEnd();
+    glBegin(GL_TRIANGLES);
+    V3 a = e + d * 12, b = e + n * 9, c = e - n * 9;
+    glVertex2f(x + a.x, y + a.y);
+    glVertex2f(x + b.x, y + b.y);
+    glVertex2f(x + c.x, y + c.y);
+    glEnd();
+}
+static void gpsPanel(float x, float y) {
+    static const char *const SAY[] = {"Straight on", "Turn left", "Turn right", "Keep left", "Keep right", "Turn around"};
+    const Gps &g = G.gps;
+    char d[32], b[96];
+    distText(d, sizeof d, g.turnIn);
+    if (g.turn == T_BACK && g.turnIn < 5)
+        std::snprintf(b, sizeof b, "Turn around");
+    else if (g.turn == T_AHEAD)
+        std::snprintf(b, sizeof b, "Straight on");
+    else
+        std::snprintf(b, sizeof b, "%s in %s", SAY[g.turn], d);
+    std::string to = g.name;
+    distText(d, sizeof d, g.metres);
+    to += std::string(", ") + d;
+    std::string street = g.street.empty() ? "" : "onto " + g.street;
+    float w = std::max(196.f, 72 + std::max(textW(b, 15), std::max(textW(to.c_str(), 11), textW(street.c_str(), 11))));
+    rect(x, y, w, 70, V3(.05f, .06f, .10f), .78f);
+    rect(x, y, 4, 70, VIOLET, 1);
+    turnSign(x + 32, y + 35, g.turn);
+    text(x + 60, y + 47, 15, b, CREAM);
+    if (!street.empty()) text(x + 60, y + 29, 11, street.c_str(), CREAM);
+    text(x + 60, y + 11, 11, to.c_str(), VIOLET);
+}
 static const float PB_W = 178, PB_H = 34;
 static bool placeBox(int i, float W, float H, float *x, float *y, float *cw) {
     std::vector<std::string> groups;
@@ -460,27 +618,21 @@ void drawHud(int w, int h, bool bigMap) {
         glPushMatrix();
         glTranslatef(W / 2, H / 2, 0);
         glScalef(k, k, 1);
-        float z = 1, midX = (mapX0 + mapX1) / 2, midZ = (mapZ0 + mapZ1) / 2;
-        if (cityOn) {
-            if (longMap() && !bigMapWhole) {
-                z = 9500 / 800.f;
-                midX = G.pl.x;
-                midZ = G.pl.z;
-            } else
-                z = 1.04f * std::max(mapZ1 - mapZ0, mapX1 - mapX0) / 800;
-            glScalef(1 / z, 1 / z, 1);
-            glTranslatef(midX, -midZ, 0);
-        } else
-            glTranslatef(CITY / 2, -CITY / 2, 0);
-        mapWorld(9999);
+        float z = mvRange / 800, midX = mvX, midZ = mvZ;  // metres per map unit
+        glScalef(1 / z, 1 / z, 1);
+        glTranslatef(midX, -midZ, 0);
+        mapWorld(midX, midZ, std::sqrt(W * W + H * H) / 2 * z / k);
         mapDots(1.8f * z);
         arrow(-G.pl.x, G.pl.z, G.pl.yaw, 13 * z);
         glPopMatrix();
         if (cityOn) {  // names of the main streets, once each
             std::vector<int> best(streetNames.size(), -1);
+            int minRank = mvRange < 2000 ? 1 : mvRange < 5000 ? 3 : spawnPlaces.empty() ? 3 : 4;  // smaller streets close up
+            float hw = W / 2 * z / k, hh = H / 2 * z / k;
             for (size_t i = 0; i < roads.size(); i++) {
                 int n = roads[i].name;
-                if (n && roads[i].rank > (spawnPlaces.empty() ? 2 : 3) && (best[n] < 0 || roads[i].len > roads[best[n]].len)) best[n] = (int)i;
+                const RoadNode &a = nodes[roads[i].a];
+                if (n && roads[i].rank >= minRank && std::fabs(a.x - midX) < hw && std::fabs(a.z - midZ) < hh && (best[n] < 0 || roads[i].len > roads[best[n]].len)) best[n] = (int)i;
             }
             std::vector<V3> used;  // x, y, half a width: no name covers another
             auto name = [&](float x, float zz, const char *s, V3 c, float size) {
@@ -500,6 +652,9 @@ void drawHud(int w, int h, bool bigMap) {
                 }
             text(40, 66, 9, "Map data: OpenStreetMap contributors, Overture Maps Foundation", CREAM);
         }
+        if (G.gps.on)  // over the names
+            pin(W / 2 + (midX - G.gps.pos.x) * k / z, H / 2 + (G.gps.pos.z - midZ) * k / z, 1.8f * k);
+        rect(24, H - (G.gps.on ? 330 : 256), 300, G.gps.on ? 330 : 256, V3(.05f, .08f, .10f), .78f);
         wrapText(40, H - 120, 26, maps[mapNow].title, 260, CREAM, 0);
         disc(50, H - 150, 7, AMBER, 1);
         text(68, H - 156, 14, "Current job", CREAM);
@@ -509,7 +664,17 @@ void drawHud(int w, int h, bool bigMap) {
         text(68, H - 212, 14, "Clinic", CREAM);
         disc(50, H - 234, 7, V3(1, .42f, .26f), 1, 4);
         text(68, H - 240, 14, "Gun shop", CREAM);
-        text(40, 40, 14, "M closes the map", CREAM);
+        if (G.gps.on) {
+            char d[32];
+            distText(d, sizeof d, G.gps.metres);
+            pin(50, H - 270, .75f);
+            text(68, H - 268, 14, ("GPS, " + std::string(d)).c_str(), VIOLET);
+            wrapText(68, H - 306, 12, G.gps.name, 230, CREAM, 0);
+        }
+        mapButtons(W, H);
+        rect(0, 0, W, 30, V3(.05f, .08f, .10f), .85f);
+        text(W / 2, 10, 12, "Wheel or + and -: zoom.   Drag or arrow keys: move.   Double-click: set the GPS, double-click the pin to remove it.   M: close", CREAM, 1, 1);
+        if (G.noteTime > 0) text(W / 2, H - 40, 18, G.note.c_str(), TEAL, clampf(G.noteTime, 0, 1), 1);
         glDisable(GL_LINE_SMOOTH);
         return;
     }
@@ -524,6 +689,7 @@ void drawHud(int w, int h, bool bigMap) {
     miniMap(124, 136, 96);
     gunReadout(W);
     if (*streetName()) text(28, 246, 14, streetName(), CREAM);
+    if (G.gps.on) gpsPanel(28, 272);
     meter(28, 20, 92, G.pl.health / 100, V3(.42f, .85f, .48f));
     meter(128, 20, 92, G.pl.energy / 100, TEAL);
     std::snprintf(b, sizeof b, "$%d", G.pl.cash);

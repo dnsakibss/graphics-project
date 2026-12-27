@@ -13,6 +13,9 @@
 #endif
 static int winW = 1280, winH = 720;
 static bool keys[256], special[256], mouseFire, mouseAim, bigMap, wantMouse = true, shiftHeld;
+static bool mapDrag, mapMoved;          // the big map is being pulled with the mouse
+static int mapX, mapY, clickX, clickY;  // where the pointer was last, and where it was pressed
+static double lastClick = -1;           // for double clicks on the map
 static bool botMode, quiet, shaders;
 static float camDist = 5, lookIdle = 9, fov = 62;
 static int skipWarp;
@@ -445,6 +448,20 @@ static void drawGroundLight(const Light &L) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     useTex(0);
 }
+static void beam(V3 p, float base, V3 c) {  // a column of light over a target
+    float d = dist2d(p.x, p.z, view.eye.x, view.eye.z), w = 1.1f + d * .004f;
+    for (int k = 0; k < 14; k++) {
+        float a = k * 2 * PI / 14, b = (k + 1) * 2 * PI / 14, t = 9 + d * .16f;
+        glBegin(GL_QUADS);
+        glColor4f(c.x, c.y, c.z, .34f);
+        glVertex3f(p.x + std::cos(a) * w, base, p.z + std::sin(a) * w);
+        glVertex3f(p.x + std::cos(b) * w, base, p.z + std::sin(b) * w);
+        glColor4f(c.x, c.y, c.z, 0);
+        glVertex3f(p.x + std::cos(b) * w, base + t, p.z + std::sin(b) * w);
+        glVertex3f(p.x + std::cos(a) * w, base + t, p.z + std::sin(a) * w);
+        glEnd();
+    }
+}
 static void drawTransparent(const Light &L) {
     glDisable(GL_LIGHTING);
     glEnable(GL_BLEND);
@@ -482,23 +499,8 @@ static void drawTransparent(const Light &L) {
             if (c.active && lampsOn(c) && c.y >= .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 160)
                 drawBeam(c, L.night * beamShare(c) * (quality == Q_CLASSIC ? .50f : .06f), .10f);
     useTex(0);
-    if (G.goal.on && G.mode == M_PLAY) {
-        V3 p = G.goal.pos;
-        float d = dist2d(p.x, p.z, view.eye.x, view.eye.z), w = 1.1f + d * .004f,
-              base = G.goal.targetCar >= 0 ? 2.4f : 0;
-        for (int k = 0; k < 14; k++) {
-            float a = k * 2 * PI / 14, b = (k + 1) * 2 * PI / 14;
-            glBegin(GL_QUADS);
-            glColor4f(1, .66f, .2f, .34f);
-            glVertex3f(p.x + std::cos(a) * w, base, p.z + std::sin(a) * w);
-            glVertex3f(p.x + std::cos(b) * w, base, p.z + std::sin(b) * w);
-            glColor4f(1, .66f, .2f, 0);
-            float t = 9 + d * .16f;
-            glVertex3f(p.x + std::cos(b) * w, base + t, p.z + std::sin(b) * w);
-            glVertex3f(p.x + std::cos(a) * w, base + t, p.z + std::sin(a) * w);
-            glEnd();
-        }
-    }
+    if (G.goal.on && G.mode == M_PLAY) beam(G.goal.pos, G.goal.targetCar >= 0 ? 2.4f : 0, V3(1, .66f, .2f));
+    if (G.gps.on && G.mode == M_PLAY) beam(G.gps.pos, G.gps.pos.y, V3(.62f, .32f, 1));
     fx(9, true);
     for (const Bolt &b : G.bolts) {
         if (b.bullet) {
@@ -992,8 +994,12 @@ static void keyDown(unsigned char k, int, int) {
             bigMap = !bigMap;
             bigMapWhole = false;
         }
+        if (bigMap) mapReset();
+        mapDrag = false;
+        lastClick = -1;
         applyCursor();
     }
+    if (bigMap && (k == '+' || k == '=' || k == '-' || k == '_')) mapZoom(k == '-' || k == '_' ? 1.3f : 1 / 1.3f, winW / 2.f, winH / 2.f, winW, winH);
     if (k == 'g' && shaders) {
         quality = (Quality)((quality + 2) % 3);  // classic, fast, full
         static const char *NAMES[] = {"Graphics: full", "Graphics: fast", "Graphics: classic"};
@@ -1048,10 +1054,41 @@ static void hoverPlace(int x, int y) {
     int i = placeMenu >= 0 ? placeAt((float)x, (float)y, winW, winH) : -1;
     if (i >= 0) placeMenu = i;
 }
+static void mapMouse(int b, int s, int x, int y) {
+    if ((b == 3 || b == 4) && s == GLUT_DOWN) mapZoom(b == 3 ? 1 / 1.2f : 1.2f, (float)x, (float)y, winW, winH);
+    if (b != GLUT_LEFT_BUTTON) return;
+    if (s != GLUT_DOWN) {
+        mapDrag = false;
+        mouseFire = false;
+        return;
+    }
+    int k = mapButtonAt((float)x, (float)y, winW, winH);
+    if (k >= 0) {
+        lastClick = -1;
+        if (k < 2)
+            mapZoom(k ? 1.4f : 1 / 1.4f, winW / 2.f, winH / 2.f, winW, winH);
+        else
+            mapCentre();
+        return;
+    }
+    double now = seconds();
+    float near = 8 * screenScale;
+    bool twice = lastClick >= 0 && now - lastClick < .45 && !mapMoved && std::abs(x - clickX) < near && std::abs(y - clickY) < near;
+    lastClick = twice ? -1 : now;
+    mapDrag = !twice;
+    mapMoved = false;
+    clickX = mapX = x;
+    clickY = mapY = y;
+    if (twice) mapPick((float)x, (float)y, winW, winH);
+}
 static void mouseBtn(int b, int s, int x, int y) {
     if (placeMenu >= 0) {
         int i = placeAt((float)x, (float)y, winW, winH);
         if (i >= 0 && b == GLUT_LEFT_BUTTON && s == GLUT_DOWN) choosePlace(i);
+        return;
+    }
+    if (bigMap && G.mode != M_PAUSE) {
+        mapMouse(b, s, x, y);
         return;
     }
     if (G.mode == M_PAUSE && b == GLUT_LEFT_BUTTON && s == GLUT_DOWN && placesButtonAt((float)x, (float)y, winW, winH)) {
@@ -1068,6 +1105,14 @@ static void mouseBtn(int b, int s, int x, int y) {
 }
 static void mouseMove(int x, int y) {
     hoverPlace(x, y);
+    if (bigMap && mapDrag) {
+        if (std::max(std::abs(x - clickX), std::abs(y - clickY)) > 5 * screenScale) mapMoved = true;  // a shaky click moves nothing
+        if (mapMoved) {
+            mapPan((float)(x - mapX), (float)(y - mapY), winW, winH);
+            mapX = x;
+            mapY = y;
+        }
+    }
     if (!captured()) return;
     int dx = x - winW / 2, dy = y - winH / 2;
     if (!dx && !dy) return;
@@ -1118,6 +1163,7 @@ static void stayNear() {
     if (len(d) < 1) return;
     view.eye = view.eye + d;
     for (auto &w : was) w.second.at = w.second.at + d;
+    mapShift(d);
 }
 static void frame() {
     static double due = 0;
@@ -1132,6 +1178,11 @@ static void frame() {
     stayNear();
     int n = std::max(1, (int)std::ceil(dt / .0168f));
     for (int i = 0; i < n; i++) step(dt / n);
+    if (bigMap) {
+        float m = 700 * dt * screenScale;
+        mapPan(m * (special[GLUT_KEY_LEFT] - special[GLUT_KEY_RIGHT]), m * (special[GLUT_KEY_UP] - special[GLUT_KEY_DOWN]), winW, winH);
+        G.noteTime -= dt;
+    }
     updateCamera(dt);
     updateSound();
     glutPostRedisplay();
@@ -1164,7 +1215,22 @@ static void runBot() {
         if (drive >= 0 && drive < (int)spawnPlaces.size()) {
             const SpawnPlace &s = spawnPlaces[drive];
             G.goal.pos = V3(s.x, s.name.find("Padma Bridge") == 0 ? 32 : 0, s.z);
-            if (dist2d(G.pl.x, G.pl.z, s.x, s.z) < 40) {
+            static bool locked = false;
+            if (std::getenv("GPS") && !locked) {
+                double t = seconds();
+                locked = gpsLock(G.goal.pos, 60);
+                std::printf("gps %d to %s: %.0f m in %.1f ms\n", locked, G.gps.name.c_str(), G.gps.metres, (seconds() - t) * 1000);
+            }
+            static int turn = -1;
+            if (locked && (G.gps.turn != turn || !G.gps.on)) {
+                turn = G.gps.turn;
+                if (G.gps.on) std::printf("   %5.0f s, %6.0f m to go: turn %d in %.0f m onto %s (%d new routes)\n", G.time, G.gps.metres, turn, G.gps.turnIn, G.gps.street.c_str(), G.gps.searches);
+            }
+            if (locked && !G.gps.on) {
+                std::printf("%s\n", G.note.c_str());
+                return;
+            }
+            if (!locked && dist2d(G.pl.x, G.pl.z, s.x, s.z) < 40) {
                 std::printf("reached %s after %.0f s, %d shifts of the zero point, %d resets\n", s.name.c_str(), G.time, shifts, botResets);
                 return;
             }
@@ -1425,6 +1491,8 @@ int main(int argc, char **argv) {
         }
         bigMap = map;
         bigMapWhole = std::getenv("WHOLE") != 0;
+        mapReset();
+        if (std::getenv("ZOOM")) mapZoom((float)std::atof(std::getenv("ZOOM")), winW / 2.f, winH / 2.f, winW, winH);
         if (std::getenv("DBG")) std::printf("y %.3f ground %.3f\n", G.pl.y, groundH(G.pl.x, G.pl.z));
         airView = s == "air" ? pick : 0;  // from above, --car N metres up
         if (s == "cars" || s == "lamps") {
