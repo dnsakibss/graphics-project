@@ -12,6 +12,8 @@ Drive a courier's Toyota Corolla Fielder through Dhaka, Chattogram and Sylhet, o
 
 | | |
 | --- | --- |
+| ![Bosila Mor, where Bosila Road meets the Beribadh](docs/bosila-mor.jpg) Bosila Mor on the Beribadh | ![Bosila Bridge over the river](docs/bosila-bridge.jpg) Bosila Bridge |
+| ![Mohammadpur bus stand](docs/mohammadpur.jpg) Mohammadpur bus stand | ![The Parliament building behind its brick plaza](docs/parliament.jpg) The Parliament |
 | ![Traffic near Kuril in the morning](docs/kuril-day.jpg) Kuril, Dhaka, by day | ![Shop signs lit up in Dhanmondi](docs/dhanmondi-evening.jpg) Dhanmondi, Dhaka, in the evening |
 | ![Street lamps near Kuril at night](docs/kuril-night.jpg) Kuril, Dhaka, at night | ![A street corner in Sylhet](docs/sylhet.jpg) Sylhet |
 
@@ -21,7 +23,9 @@ Port Calder, the invented city
 
 ## What is in it
 
-- Four maps of real streets in Dhaka, Chattogram and Sylhet, and one invented city
+- One joined map of Dhaka, 10.7 by 12.5 km, from Mirpur and the Savar road to Bosila Bridge, Dhanmondi and Gulistan
+- Maps of Kuril, Chattogram and Sylhet, and one invented city
+- A list of 29 places in Dhaka to go to at once (press J)
 - 15 detailed car models, plus CNGs, cycle rickshaws and city buses
 - Five story jobs on each map, then endless timed deliveries
 - Traffic, traffic lights, pedestrians and police who chase you
@@ -50,6 +54,7 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | X | Reload |
 | H | Horn |
 | M | City map |
+| J | List of places to go to: click one, or use the arrow keys and Enter |
 | R | Next radio station, in a car |
 | V | Sound on or off |
 | G | Graphics: classic, fast or full |
@@ -90,15 +95,15 @@ Pick a map on the title screen with the left and right arrow keys.
 
 | Map | What is in it |
 | --- | --- |
-| Dhanmondi and Mohammadpur | Real streets, building outlines and the lake, from Satmasjid Road to Bosila |
+| Dhaka: Mirpur to Gulistan | Mohammadpur, Bosila Road and Bridge, the Beribadh with Dhaka Uddan and Chandrima Model Town, Gabtoli and the Savar road, Mirpur, Dhanmondi, New Market, Dhaka University and Gulistan, with the metro line |
 | Kuril and Bashundhara | Real streets, building outlines, the Kuril flyover and the expressways |
 | Chattogram | GEC, Tiger Pass and Lalkhan Bazar with the long flyover. The ground is flat, without the real hills |
 | Sylhet | Zindabazar and Ambarkhana, with the Surma river and its bridges |
 | Port Calder | The original invented city |
 
-Street names, street shapes and building outlines are real. Shop signs, characters and stories are invented, and the facades are generated, so buildings do not look like the real ones.
+Street names, street shapes and building outlines are real. In the joined Dhaka map most building heights come from satellite measurements too, and the widths of streets are worked out from the space between the buildings. The heights of bridges and embankments, the plants on the dividers and all facades are estimates. The Parliament, Shaheed Minar and the Rayer Bazar memorial are simplified models. Large name boards carry real names from the map data. Shop signs, characters and stories are invented, and the facades are generated, so ordinary buildings do not look like the real ones.
 
-Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` turns that data into the files in `maps/`. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
+Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` and, for the joined Dhaka map, `tools/make_dhaka.py` turn that data into the files in `maps/`. Building heights in the Dhaka map: Google Open Buildings 2.5D Temporal dataset, CC BY 4.0. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
 
 The program looks for the `maps` folder beside itself and up to three folders up. Without it, only Port Calder can be played.
 
@@ -151,6 +156,6 @@ You wear a black leather jacket, everyone else has everyday clothes. Bodies walk
 
 Good first changes: car speed and grip in the `SPEC` table (`cars.cpp`), jobs in `writeMissions()` (`game.cpp`), and which district goes where in `zoneOf()` (`world.cpp`).
 
-`portcalder --bot --city dhanmondi` plays the story jobs by itself without drawing and prints the result. It resets the save file for that map.
+`portcalder --bot --city dhaka` plays the story jobs by itself without drawing and prints the result. It resets the save file for that map.
 
 freeglut is included under its own license, in `freeglut/COPYING.txt`.

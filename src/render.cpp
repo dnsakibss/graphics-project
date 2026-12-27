@@ -1018,7 +1018,7 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     glDisable(GL_BLEND);
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(2.2f, 4);
+    glPolygonOffset(1.2f, 2);
     viewer = v.eye;
     View sv = v;
     sv.eye = c;

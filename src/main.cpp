@@ -56,7 +56,7 @@ static bool sunUp() {
     return G.clock > 5.8f && G.clock < 18.2f;
 }
 
-static float aimZoom = 0;
+static float aimZoom = 0, airView = 0;
 static void updateCamera(float dt) {
     if (G.mode == M_TITLE) {
         float a = G.time * .05f + 2.2f;
@@ -64,7 +64,7 @@ static void updateCamera(float dt) {
         V3 t(320, 34, 320);
         if (cityOn) {
             t = DEPOT + V3(0, 6, 0);
-            camPos = DEPOT + V3(std::cos(a) * 150, 62, std::sin(a) * 150);
+            camPos = DEPOT + V3(std::cos(a) * 170, 105, std::sin(a) * 170);
         }
         view.eye = camPos;
         view.fwd = norm(t - camPos);
@@ -132,11 +132,16 @@ static void updateCamera(float dt) {
             haveCam = true;
         }
         view.eye = focus - view.fwd * camDist;
-        if (view.eye.y < .45f) view.eye.y = .45f;
+        view.eye.y = std::max(view.eye.y, (cityOn ? groundH(view.eye.x, view.eye.z, view.eye.y) : 0) + .45f);
         if (G.shake > 0)
             view.eye =
                 view.eye + V3(std::sin(G.time * 71), std::sin(G.time * 83), std::cos(G.time * 67)) * (G.shake * .16f);
         G.eye = view.eye;
+        if (airView > 0) {
+            view.fwd = norm(fwdOf(G.camYaw) + V3(0, -.75f, 0));
+            view.eye = V3(G.pl.x, 0, G.pl.z) - view.fwd * (airView * 1.6f);
+            G.eye = view.eye;
+        }
         G.ahead = view.fwd;
     }
     view.right = norm(cross(view.fwd, V3(0, 1, 0)));
@@ -307,8 +312,8 @@ static void drawActors(Pass pass, const View &view) {
         float d = dist2d(p.x, p.z, ::view.eye.x, ::view.eye.z);
         if (d > pedsTo) continue;
         if (havePeople()) {
-            drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .13f, p.z), p.yaw, d, &p, shadow);
-            drawHeld(p.gait, &p, V3(p.x, p.y + .13f, p.z), p.yaw, 0);
+            drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + sole(), p.z), p.yaw, d, &p, shadow);
+            drawHeld(p.gait, &p, V3(p.x, p.y + sole(), p.z), p.yaw, 0);
             continue;
         }
         glPushMatrix();
@@ -608,7 +613,7 @@ static void queueLights(const Light &L) {
         for (const Prop &p : lamps) {
             if (p.fall > 0 || dist2d(p.x, p.z, view.eye.x, view.eye.z) > 110) continue;
             V3 f = fwdOf(p.yaw);
-            pointLight(V3(p.x + f.x * 1.75f, 6.1f, p.z + f.z * 1.75f), 24, V3(1, .74f, .42f), 2.6f * L.night);
+            pointLight(V3(p.x + f.x * 1.75f, p.y + 6.1f, p.z + f.z * 1.75f), 24, V3(1, .74f, .42f), 2.6f * L.night);
         }
         for (const Car &c : G.cars) {
             if (!c.active || !c.occupied || c.health <= 0 || c.stall > 0) continue;
@@ -665,7 +670,7 @@ static void queueMovers() {
     }
     for (const Ped &p : G.peds) {
         float d = dist2d(p.x, p.z, view.eye.x, view.eye.z);
-        Near n = {d + 4, &p, V3(p.x, p.y + .13f, p.z), V3(.5f, 2, .5f), p.yaw};
+        Near n = {d + 4, &p, V3(p.x, p.y + sole(), p.z), V3(.5f, 2, .5f), p.yaw};
         if (p.active && d < 25 && visible(view, p.x, p.z, 2)) all.push_back(n);
     }
     if (G.pl.car < 0) {
@@ -753,7 +758,7 @@ static void updateSound() {
     SoundScene s;
     std::memset(&s, 0, sizeof s);
     const Player &p = G.pl;
-    s.paused = G.mode == M_PAUSE || G.mode == M_TITLE || bigMap;
+    s.paused = G.mode == M_PAUSE || G.mode == M_TITLE || bigMap || placeMenu >= 0;
     s.driving = p.car >= 0;
     if (s.driving) {
         const Car &c = G.cars[p.car];
@@ -858,7 +863,7 @@ static void display() {
 
 // ---------- input ----------
 static bool captured() {
-    return wantMouse && G.mode != M_PAUSE && G.mode != M_TITLE && !bigMap && !botMode;
+    return wantMouse && G.mode != M_PAUSE && G.mode != M_TITLE && !bigMap && placeMenu < 0 && !botMode;
 }
 static void applyCursor() {
     glutSetCursor(captured() ? GLUT_CURSOR_NONE : GLUT_CURSOR_LEFT_ARROW);
@@ -866,6 +871,40 @@ static void applyCursor() {
         skipWarp = 1;
         glutWarpPointer(winW / 2, winH / 2);
     }
+}
+static void openPlaces() {
+    if (spawnPlaces.empty()) {
+        G.note = "This map has no list of places";
+        G.noteTime = 3;
+        return;
+    }
+    placeMenu = 0;
+    float best = 1e9f;
+    for (size_t i = 0; i < spawnPlaces.size(); i++) {  // start at the nearest one
+        float d = dist2d(spawnPlaces[i].x, spawnPlaces[i].z, G.pl.x, G.pl.z);
+        if (d < best) best = d, placeMenu = (int)i;
+    }
+    bigMap = false;
+    applyCursor();
+}
+static void choosePlace(int i) {
+    placeMenu = -1;
+    G.mode = M_PLAY;
+    goToPlace(i);
+    haveCam = false;
+    applyCursor();
+}
+static void movePlace(int k) {
+    int n = (int)spawnPlaces.size();
+    if (k == GLUT_KEY_UP || k == GLUT_KEY_DOWN) placeMenu = (placeMenu + (k == GLUT_KEY_UP ? n - 1 : 1)) % n;
+    if (k != GLUT_KEY_LEFT && k != GLUT_KEY_RIGHT) return;
+    int step = k == GLUT_KEY_LEFT ? n - 1 : 1, i = placeMenu;  // to the top of the next column
+    while (spawnPlaces[i].group == spawnPlaces[placeMenu].group) {
+        i = (i + step) % n;
+        if (i == placeMenu) return;
+    }
+    while (i > 0 && spawnPlaces[i - 1].group == spawnPlaces[i].group) i--;
+    placeMenu = i;
 }
 static void saveAndQuit() {
     soundClose();
@@ -895,6 +934,19 @@ static void keyDown(unsigned char k, int, int) {
             applyCursor();
         }
         if (k == 27) saveAndQuit();
+        return;
+    }
+    if (placeMenu >= 0) {
+        if (k == 13)
+            choosePlace(placeMenu);
+        else if (k == 27 || k == 'j' || k == 'p') {
+            placeMenu = -1;
+            applyCursor();
+        }
+        return;
+    }
+    if (k == 'j' && G.shop < 0 && (G.mode == M_PLAY || G.mode == M_PAUSE)) {
+        openPlaces();
         return;
     }
     if (k == 27 && G.shop >= 0) {
@@ -966,6 +1018,7 @@ static void keyUp(unsigned char k, int, int) {
     keys[(unsigned char)std::tolower(k)] = false;
 }
 static void specDown(int k, int, int) {
+    if (placeMenu >= 0) movePlace(k);
     if (k >= 0 && k < 256) special[k] = true;
     if (G.mode == M_TITLE && (k == GLUT_KEY_LEFT || k == GLUT_KEY_RIGHT)) changeMap(k == GLUT_KEY_RIGHT ? 1 : -1);
     if (k == 0x70 || k == 0x71) shiftHeld = true;
@@ -985,7 +1038,20 @@ static void specUp(int k, int, int) {
     if (k >= 0 && k < 256) special[k] = false;
     if (k == 0x70 || k == 0x71) shiftHeld = false;
 }
+static void hoverPlace(int x, int y) {
+    int i = placeMenu >= 0 ? placeAt((float)x, (float)y, winW, winH) : -1;
+    if (i >= 0) placeMenu = i;
+}
 static void mouseBtn(int b, int s, int x, int y) {
+    if (placeMenu >= 0) {
+        int i = placeAt((float)x, (float)y, winW, winH);
+        if (i >= 0 && b == GLUT_LEFT_BUTTON && s == GLUT_DOWN) choosePlace(i);
+        return;
+    }
+    if (G.mode == M_PAUSE && b == GLUT_LEFT_BUTTON && s == GLUT_DOWN && placesButtonAt((float)x, (float)y, winW, winH)) {
+        openPlaces();
+        return;
+    }
     if (G.mode == M_PAUSE && b == GLUT_LEFT_BUTTON && s == GLUT_DOWN) {
         int kind = weatherButtonAt((float)x, (float)y, winW, winH);
         if (kind >= 0) chooseWeather(kind);
@@ -995,6 +1061,7 @@ static void mouseBtn(int b, int s, int x, int y) {
     if ((b == 3 || b == 4) && s == GLUT_DOWN && G.mode == M_PLAY && G.shop < 0) nextGun(b == 3 ? -1 : 1);
 }
 static void mouseMove(int x, int y) {
+    hoverPlace(x, y);
     if (!captured()) return;
     int dx = x - winW / 2, dy = y - winH / 2;
     if (!dx && !dy) return;
@@ -1024,7 +1091,7 @@ static Input readInput() {
 }
 static void step(float dt) {
     if (G.mode == M_PAUSE) moveWeather(dt);  // so that a choice shows at once
-    if (G.mode == M_PAUSE || bigMap) return;
+    if (G.mode == M_PAUSE || bigMap || placeMenu >= 0) return;
     Input in = G.mode == M_TITLE ? Input() : botMode ? botInput() : readInput();
     updateGame(in, dt);
 }
@@ -1127,7 +1194,7 @@ static void runCheck() {
                 bool hit = pushOut(x, z, .95f, h + .5f, 0) && dist2d(x, z, p.x, p.z) > .15f;
                 bool rim = p.x < mapX0 + 8 || p.x > mapX1 - 8 || p.z < mapZ0 + 8 || p.z > mapZ1 - 8;
                 border += hit && rim;
-                if (hit && !rim && ++blocked < 14)
+                if (hit && !rim && ++blocked % 211 == 3)
                     std::printf("blocked street %d rank %d deck %d at (%.0f,%.0f) y %.1f by %.1f m\n", (int)i, w.e->rank, w.e->deck, p.x, p.z, h, dist2d(x, z, p.x, p.z));
                 if (std::fabs(h - last) > .8f && ++steps < 8)
                     std::printf("step on street %d at (%.0f,%.0f) from %.1f to %.1f, road %.1f\n", (int)i, p.x, p.z, last, h, p.y);
@@ -1187,6 +1254,7 @@ int main(int argc, char **argv) {
         if (a == "--map") map = true;
         if (a == "--full") full = true;
         if (a == "--fast") fast = true;
+        if (a == "--nohud") hudOff = true;
         if (i + 1 < argc) {
             if (a == "--city")
                 city = argv[++i];
@@ -1256,6 +1324,8 @@ int main(int argc, char **argv) {
         }
         if (s == "heat") G.heat = 4;
         if (s == "pause") G.mode = M_PAUSE;
+        if (s == "places") openPlaces();
+        if (s == "goto") goToPlace((int)pick);
         for (int i = 0; i < secs * 60; i++) {
             if (s == "heat") G.heat = std::max(G.heat, 3.f);
             if (s == "run") keys['w'] = true, shiftHeld = true, keys[' '] = pick == 2 && i > secs * 60 - 18;
@@ -1321,6 +1391,8 @@ int main(int argc, char **argv) {
             updateCamera(1 / 60.f);
         }
         bigMap = map;
+        if (std::getenv("DBG")) std::printf("y %.3f ground %.3f\n", G.pl.y, groundH(G.pl.x, G.pl.z));
+        airView = s == "air" ? pick : 0;  // from above, --car N metres up
         if (s == "cars" || s == "lamps") {
             showCars();
             for (Car &c : G.cars)
@@ -1351,7 +1423,7 @@ int main(int argc, char **argv) {
                 if (s == "people-aim") p.gait.aim = 1, p.gait.hold = (int)i % 2;
                 for (int k = 0; k < 40; k++) moveGait(p.gait, p.look, p.gait.speed, .02f + i * .003f);
                 if (s == "people-fall") {
-                    fallGait(p.gait, p.look, V3(p.x, .13f, p.z), p.yaw, V3(3, 2, 3), (float)i - 8);
+                    fallGait(p.gait, p.look, V3(p.x, sole(), p.z), p.yaw, V3(3, 2, 3), (float)i - 8);
                     for (int k = 0; k < (int)i * 6; k++) ragStep(p.gait, 1 / 60.f);
                 }
             }

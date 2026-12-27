@@ -221,6 +221,7 @@ static void controls(float x, float y, float s) {
                                  {"X", "Reload"},
                                  {"H", "Horn"},
                                  {"M", "City map"},
+                                 {"J", "Go to a place in the city"},
                                  {"R / V", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},
                                   {"T", "Skip ahead two hours"},
@@ -228,7 +229,7 @@ static void controls(float x, float y, float s) {
                                  {"F3 / L", "Fps display / 60 fps limit on or off"},
                                  {"F11", "Full screen or window"},
                                  {"P or Esc", "Pause"}};
-    for (int i = 0; i < 18; i++) {
+    for (int i = 0; i < 19; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
@@ -338,9 +339,62 @@ static void weatherButtons(float W) {
     for (int i = 0; i < W_KINDS; i++) {
         float x = weatherX(i, W);
         bool on = i == weather;
-        rect(x, WB_Y, WB_W, WB_H, on ? AMBER : V3(.16f, .26f, .31f), 1);
-        text(x + WB_W / 2, WB_Y + 11, 14, WEATHER_NAMES[i], on ? V3(.05f, .08f, .10f) : CREAM, 1, 1);
+        rect(x, WB_Y, WB_W, WB_H, on ? V3(.72f, .42f, .06f) : V3(.16f, .26f, .31f), 1);
+        text(x + WB_W / 2, WB_Y + 11, 14, WEATHER_NAMES[i], CREAM, 1, 1);
     }
+}
+// The list of places to go to, one column for each part of the city.
+int placeMenu = -1;
+static const float PB_W = 178, PB_H = 34;
+static bool placeBox(int i, float W, float H, float *x, float *y, float *cw) {
+    std::vector<std::string> groups;
+    int col = 0, row = 0;
+    for (int k = 0; k <= i; k++) {
+        const std::string &g = spawnPlaces[k].group;
+        col = (int)(std::find(groups.begin(), groups.end(), g) - groups.begin());
+        if (col == (int)groups.size()) groups.push_back(g);
+        row = 0;
+        for (int j = 0; j < k; j++) row += spawnPlaces[j].group == g;
+    }
+    int n = (int)groups.size();
+    for (size_t k = i; k < spawnPlaces.size(); k++)
+        if (std::find(groups.begin(), groups.end(), spawnPlaces[k].group) == groups.end()) {
+            groups.push_back(spawnPlaces[k].group);
+            n++;
+        }
+    *cw = std::min(280.f, (W - 48) / n);
+    *x = W / 2 + (col - n / 2.f) * *cw;
+    *y = H - 210 - row * 36;
+    return row == 0;
+}
+int placeAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h), bx, by, cw;
+    x /= u;
+    y = (h - y) / u;
+    for (size_t i = 0; i < spawnPlaces.size(); i++) {
+        placeBox((int)i, w / u, h / u, &bx, &by, &cw);
+        if (x >= bx + 5 && x < bx + cw - 5 && y >= by && y < by + 32) return (int)i;
+    }
+    return -1;
+}
+bool placesButtonAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h);
+    x /= u;
+    y = (h - y) / u;
+    return !spawnPlaces.empty() && x > w / u - 28 - PB_W && x < w / u - 28 && y > h / u - 74 && y < h / u - 74 + PB_H;
+}
+static void placeList(float W, float H) {
+    rect(0, 0, W, H, V3(.03f, .08f, .11f), .90f);
+    text(W / 2, H - 78, 34, "GO TO A PLACE", AMBER, 1, 1);
+    text(W / 2, H - 112, 14, G.pl.car >= 0 ? "The car comes with you" : "You arrive on foot", CREAM, 1, 1);
+    for (size_t i = 0; i < spawnPlaces.size(); i++) {
+        float x, y, cw;
+        if (placeBox((int)i, W, H, &x, &y, &cw)) text(x + 14, y + 44, 13, spawnPlaces[i].group.c_str(), TEAL);
+        bool on = (int)i == placeMenu;
+        rect(x + 5, y, cw - 10, 32, on ? V3(.72f, .42f, .06f) : V3(.16f, .26f, .31f), 1);
+        text(x + 15, y + 11, 12, spawnPlaces[i].name.c_str(), CREAM);
+    }
+    text(W / 2, 40, 15, "Click a place, or use the arrow keys and Enter. J closes the list.", TEAL, 1, 1);
 }
 void drawHud(int w, int h, bool bigMap) {
     if (hudOff) return;
@@ -393,6 +447,11 @@ void drawHud(int w, int h, bool bigMap) {
         glDisable(GL_LINE_SMOOTH);
         return;
     }
+    if (placeMenu >= 0) {
+        placeList(W, H);
+        glDisable(GL_LINE_SMOOTH);
+        return;
+    }
     if (bigMap) {
         rect(0, 0, W, H, V3(.07f, .20f, .26f), .94f);
         float k = (H - 80) / 800;
@@ -414,15 +473,22 @@ void drawHud(int w, int h, bool bigMap) {
             std::vector<int> best(streetNames.size(), -1);
             for (size_t i = 0; i < roads.size(); i++) {
                 int n = roads[i].name;
-                if (n && roads[i].rank > 2 && (best[n] < 0 || roads[i].len > roads[best[n]].len)) best[n] = (int)i;
+                if (n && roads[i].rank > (spawnPlaces.empty() ? 2 : 3) && (best[n] < 0 || roads[i].len > roads[best[n]].len)) best[n] = (int)i;
             }
+            std::vector<V3> used;  // x, y, half a width: no name covers another
+            auto name = [&](float x, float zz, const char *s, V3 c, float size) {
+                float sx = W / 2 + (-x + (mapX0 + mapX1) / 2) * k / z, sy = H / 2 + (zz - (mapZ0 + mapZ1) / 2) * k / z, tw = textW(s, size) / 2 + 4;
+                for (const V3 &u : used)
+                    if (std::fabs(u.x - sx) < u.z + tw && std::fabs(u.y - sy) < 17) return;
+                used.push_back(V3(sx, sy, tw));
+                rect(sx - tw, sy - 4, tw * 2, 17, V3(.05f, .08f, .10f), .72f);
+                text(sx, sy, size, s, c, 1, 1);
+            };
+            for (const SpawnPlace &s : spawnPlaces) name(s.x, s.z, s.name.c_str(), AMBER, 10);
             for (size_t n = 1; n < best.size(); n++)
                 if (best[n] >= 0) {
                     V3 m = wayPoint(best[n] * 2, roads[best[n]].len / 2, 0);
-                    float sx = W / 2 + (-m.x + (mapX0 + mapX1) / 2) * k / z, sy = H / 2 + (m.z - (mapZ0 + mapZ1) / 2) * k / z,
-                          tw = textW(streetNames[n].c_str(), 10);
-                    rect(sx - tw / 2 - 4, sy - 4, tw + 8, 17, V3(.05f, .08f, .10f), .72f);
-                    text(sx, sy, 10, streetNames[n].c_str(), CREAM, 1, 1);
+                    name(m.x, m.z, streetNames[n].c_str(), CREAM, spawnPlaces.empty() ? 10 : 8);
                 }
             text(40, 66, 9, "Map data: OpenStreetMap contributors, Overture Maps Foundation", CREAM);
         }
@@ -537,12 +603,16 @@ void drawHud(int w, int h, bool bigMap) {
     if (G.mode == M_PAUSE) {
         rect(0, 0, W, H, V3(.03f, .08f, .11f), .84f);
         text(W / 2, H - 80, 40, "PAUSED", AMBER, 1, 1);
-        controls(W / 2 - 60, H - 122, 12.5f);
+        controls(W / 2 - 60, H - 118, 12);
+        if (!spawnPlaces.empty()) {
+            rect(W - 28 - PB_W, H - 74, PB_W, PB_H, V3(.16f, .26f, .31f), 1);
+            text(W - 28 - PB_W / 2, H - 63, 14, "Go to a place (J)", CREAM, 1, 1);
+        }
         weatherButtons(W);
         text(W / 2, 56, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
-        rect(W - 474, H - 616, 458, 454, V3(.04f, .07f, .09f), .72f);
+        rect(W - 474, H - 632, 458, 470, V3(.04f, .07f, .09f), .72f);
         controls(W - 330, H - 190, 12.2f);
     }
     if (!speedText.empty()) {
