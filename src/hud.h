@@ -2,11 +2,18 @@
 #include "game.h"
 void drawHud(int w, int h, bool bigMap);
 extern bool bigMapWhole;  // the big map: everything, or the streets around the player
+void mapReset();                       // back to the player, or to the whole map
+void mapCentre();                      // on the player
+void mapZoom(float by, float x, float y, int w, int h);  // what is under the pointer stays there
+void mapPan(float dx, float dy, int w, int h);           // in pixels
+void mapShift(V3 d);
+int mapButtonAt(float x, float y, int w, int h);  // 0 closer, 1 further, 2 to the player, -1 beside them
+void mapPick(float x, float y, int w, int h);     // a double click: locks the GPS there, or removes it
 bool longMap();           // too long to read as a whole
 extern int placeMenu;  // the marked line of the list of places, -1 while it is closed
 int placeAt(float x, float y, int w, int h);  // the line under the pointer, -1 beside the list
 bool placesButtonAt(float x, float y, int w, int h);  // the button of the pause screen
 int weatherButtonAt(float x, float y, int w, int h);  // a click on the pause screen, -1 beside the buttons
-const char *const GAME_VERSION = "Version 1.5";
+const char *const GAME_VERSION = "Version 1.6";
 extern std::string speedText;  // the fps counter, empty when it is off
 extern bool hudOff;  // for test pictures

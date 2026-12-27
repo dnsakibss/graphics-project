@@ -1731,7 +1731,7 @@ void cityDrawMap(float x, float z, float range) {
     glVertex2f(-mapX1, mapZ1);
     glVertex2f(-mapX0, mapZ1);
     glEnd();
-    if (range > 400) {  // the big map
+    if (range > 1700) {  // the big map from far away, without buildings
         if (!mapList) {
             mapList = glGenLists(1);
             glNewList(mapList, GL_COMPILE);

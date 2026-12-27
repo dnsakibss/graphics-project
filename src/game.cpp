@@ -2306,6 +2306,7 @@ void keepNear() {
     G.pl.z += dz;
     body(G.pl.gait);
     G.goal.pos = G.goal.pos + d;
+    gpsShift(d);
     G.eye = G.eye + d;
 }
 void startPlay() {
@@ -2326,6 +2327,7 @@ void updateGame(const Input &pressed, float dt) {
     G.banner -= dt;
     G.sayTime -= dt;
     G.noteTime -= dt;
+    gpsUpdate(dt);
     G.prompt.clear();
     if (rng.f() < dt / 150) {  // the weather changes by itself every few minutes
         float r = rng.f();

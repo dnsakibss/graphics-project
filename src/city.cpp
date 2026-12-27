@@ -763,8 +763,9 @@ int nextWay(int d, const RouteField *field, int minRank, Rng &g) {
     if (field && score > field->d[in.from] + in.len + 35) best = d ^ 1;  // turning back is really shorter
     return best;
 }
-std::vector<V3> cityRoute(V3 a, V3 b) {
+std::vector<V3> cityRoute(V3 a, V3 b, std::vector<int> *ids) {
     std::vector<V3> r(1, a);
+    if (ids) ids->assign(1, -1);
     float t = 0;
     int e = nearRoad(a.x, a.z, a.y, &t);
     if (e >= 0 && dist2d(a.x, a.z, b.x, b.z) > 40) {
@@ -774,6 +775,7 @@ std::vector<V3> cityRoute(V3 a, V3 b) {
         int n = ca < cb ? q.a : q.b;
         for (int i = 0; i < 30000 && f[n] < 1e8f; i++) {
             r.push_back(V3(nodes[n].x, nodes[n].y, nodes[n].z));
+            if (ids) ids->push_back(n);
             int m = -1;
             float s = f[n] - .001f;
             for (int d : nodes[n].out) {
@@ -788,6 +790,7 @@ std::vector<V3> cityRoute(V3 a, V3 b) {
         }
     }
     r.push_back(b);
+    if (ids) ids->push_back(-1);
     return r;
 }
 int citySignal(int d, float t) {

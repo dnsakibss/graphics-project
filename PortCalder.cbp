@@ -84,6 +84,7 @@
 		<Unit filename="src/game.h" />
 		<Unit filename="src/gfx.cpp" />
 		<Unit filename="src/gfx.h" />
+		<Unit filename="src/gps.cpp" />
 		<Unit filename="src/guns.cpp" />
 		<Unit filename="src/guns.h" />
 		<Unit filename="src/hud.cpp" />
