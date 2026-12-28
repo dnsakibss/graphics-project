@@ -158,41 +158,143 @@ static void terminal3() {
         metal(.55f, .68f, .74f);
         for (int j = 0; j < 3; j++) block(659 + k * 36.4f, 1247 + j * 14.f, 681 + k * 36.4f, 1255 + j * 14.f, ROOF + 1.4f, ROOF + 1.6f);
     }
-    material(MAT_LAMP);
-    glColor3f(.05f, .30f, .40f);
-    V3 right(onRight ? 1.f : -1.f, 0, 0);
-    blockText("HAZRAT SHAHJALAL INTERNATIONAL AIRPORT", V3(833, ROOF + 2.4f, 1290.1f), right, V3(0, 1, 0), V3(0, 0, 1), 4.6f);
-    blockText("TERMINAL 3", V3(833, 16.4f, 1240.6f), right, V3(0, 1, 0), V3(0, 0, 1), 2.6f);
-    blockText("HAZRAT SHAHJALAL INTERNATIONAL AIRPORT", V3(833, ROOF + 2.2f, 1053), right * -1, V3(0, 1, 0), V3(0, 0, -1), 4.2f);
 }
+static void enter();
+static float worldYaw(float along);
 static void carPark() {  // three open decks next to it
     for (int k = 1; k <= 3; k++) {
         concrete(.95f);
         block(657, 1290.5f, 1030, 1318, k * 3.5f + .6f, k * 3.5f + 1.0f);
+        glColor3f(.30f, .305f, .31f);  // the floor, with a line between any two cars
+        material(MAT_PLAIN);
+        flat(V3(657.1f, 0, 1290.6f), V3(1029.9f, 0, 1290.6f), V3(1029.9f, 0, 1317.9f), V3(657.1f, 0, 1317.9f), k * 3.5f + 1.02f, 1);
+        glColor3f(.74f, .74f, .72f);
+        for (float u = 663 - 1.45f; u < 1027; u += 2.9f)
+            for (float v : {1292.6f, 1310.6f}) flat(V3(u - .06f, 0, v), V3(u + .06f, 0, v), V3(u + .06f, 0, v + 5.2f), V3(u - .06f, 0, v + 5.2f), k * 3.5f + 1.04f, 1);
         white(.9f);
-        slab(V3(657, 0, 1290.5f), V3(1030, 0, 1290.5f), .1f, k * 3.5f + 1, k * 3.5f + 2);
-        slab(V3(657, 0, 1318), V3(1030, 0, 1318), .1f, k * 3.5f + 1, k * 3.5f + 2);
-        slab(V3(657, 0, 1290.5f), V3(657, 0, 1318), .1f, k * 3.5f + 1, k * 3.5f + 2);
-        slab(V3(1030, 0, 1290.5f), V3(1030, 0, 1318), .1f, k * 3.5f + 1, k * 3.5f + 2);
+        for (float v : {1290.4f, 1318.1f}) slab(V3(656.9f, 0, v), V3(1030.1f, 0, v), .1f, k * 3.5f + .55f, k * 3.5f + 2);
+        for (float u : {656.9f, 1030.1f}) slab(V3(u, 0, 1290.4f), V3(u, 0, 1318.1f), .1f, k * 3.5f + .55f, k * 3.5f + 2);
     }
     concrete(.9f);
     for (float u = 660; u < 1030; u += 12.3f)
         for (float v : {1291.4f, 1303.f, 1317.f}) block(u - .3f, v - .3f, u + .3f, v + .3f, 0, 11.2f);
+}
+// The cars on its decks. From near by they are the same models as in the streets, further away simple shapes that
+// are kept in one list for each stretch of the building.
+struct Parked {
+    float u, v, y, yaw;  // yaw: along +v or against it
+    int type;
+    V3 paint;
+};
+static const int STRETCHES = 9;
+static std::vector<Parked> parked[STRETCHES];
+static GLuint parkedList[2][STRETCHES];
+static void fillCarPark() {
+    static const V3 C[] = {V3(.86f, .86f, .85f), V3(.80f, .81f, .82f), V3(.06f, .06f, .07f), V3(.52f, .54f, .56f), V3(.26f, .28f, .30f), V3(.45f, .04f, .05f), V3(.06f, .13f, .32f), V3(.62f, .60f, .54f)};
+    static const int T[] = {C_COMPACT, C_SEDAN, C_WAGON, C_SUV, C_CROSS, C_CIVIC, C_LUXURY, C_FIT, C_SWIFT, C_CRV, C_SEDAN, C_WAGON, C_COMPACT, C_CROSS, C_PICKUP, C_TAXI};
     Rng g(77);
     g.next();
-    static const V3 C[] = {V3(.9f, .9f, .9f), V3(.1f, .1f, .12f), V3(.55f, .57f, .6f), V3(.5f, .05f, .06f), V3(.08f, .16f, .4f)};
-    for (int k = 1; k <= 3; k++)  // the roofs of parked cars show above the parapet
+    for (int k = 1; k <= 3; k++)
         for (float u = 663; u < 1026; u += 2.9f)
             for (int r = 0; r < 2; r++) {
-                if (g.f() > .55f) continue;
-                float y = k * 3.5f + 1, v = r ? 1312 : 1296;
-                material(MAT_CARPAINT);
-                col(C[g.i(5)]);
-                block(u - .88f, v - 2.2f, u + .88f, v + 2.2f, y + .3f, y + .85f);
-                material(MAT_GLASS);
-                glColor3f(.1f, .12f, .14f);
-                block(u - .75f, v - 1.3f, u + .75f, v + 1.2f, y + .85f, y + 1.45f);
+                if (g.f() > .62f || std::fmod(u - 660 + 1.4f, 12.3f) < 1.7f) continue;  // not through the columns
+                Parked p = {u + g.range(-.12f, .12f), (r ? 1313.2f : 1295.2f) + g.range(-.2f, .2f), k * 3.5f + 1, (g.f() < .75f) == (r == 1) ? 1.f : -1.f, T[g.i(16)], C[g.i(8)]};
+                parked[std::min(STRETCHES - 1, (int)((u - 657) / 373 * STRETCHES))].push_back(p);
             }
+}
+static void simpleCar(const Parked &c) {
+    const CarSpec &q = SPEC[c.type];
+    float L = q.halfL, W = q.halfW * .97f, H = q.height, belt = H * .60f, low = .22f, deck = H * (c.type == C_PICKUP ? .50f : .57f);
+    bool boot = c.type == C_SEDAN || c.type == C_CIVIC || c.type == C_LUXURY || c.type == C_TAXI, van = c.type == C_VAN, open = c.type == C_PICKUP;
+    float hood = van ? .97f : .42f, wind = van ? .72f : .08f, back = open ? -.30f : boot ? -.42f : -.80f, end = open ? -.36f : boot ? -.72f : -.95f;  // in half lengths
+    auto at = [&](float x, float y, float z) { return V3(c.u + x * c.yaw, c.y + y, c.v + z * c.yaw); };
+    V3 in = at(0, H * .45f, 0);
+    material(MAT_CARPAINT);
+    col(c.paint);
+    const float S[][2] = {{-L, H * .42f}, {-L * .97f, deck}, {end * L, belt}, {hood * L, belt}, {L * .90f, H * .47f}, {L, H * .36f}};  // the outline above the sills
+    for (int i = 0; i < 5; i++) {
+        float in0 = i == 0 ? .08f : 0, in1 = i == 4 ? .10f : 0;
+        for (int k = -1; k <= 1; k += 2) quadOut(at(k * (W - in0), low, S[i][0]), at(k * (W - in1), low, S[i + 1][0]), at(k * (W - in1 - .03f), S[i + 1][1], S[i + 1][0]), at(k * (W - in0 - .03f), S[i][1], S[i][0]), in);
+        quadOut(at(-W + in0 + .03f, S[i][1], S[i][0]), at(W - in0 - .03f, S[i][1], S[i][0]), at(W - in1 - .03f, S[i + 1][1], S[i + 1][0]), at(-W + in1 + .03f, S[i + 1][1], S[i + 1][0]), at(0, 0, 0));
+    }
+    quadOut(at(-W + .1f, low, L), at(W - .1f, low, L), at(W - .13f, S[5][1], L), at(-W + .13f, S[5][1], L), in);
+    quadOut(at(-W + .08f, low, -L), at(W - .08f, low, -L), at(W - .11f, S[0][1], -L), at(-W + .11f, S[0][1], -L), in);
+    float t = W * .74f, r0 = back * L, r1 = wind * L;
+    quadOut(at(-t, H, r0), at(t, H, r0), at(t, H, r1), at(-t, H, r1), in);
+    for (int k = -1; k <= 1; k += 2)  // the pillars
+        for (float z : {0.f, .5f, 1.f}) {
+            float a = mix(end, hood, z) * L, b = mix(back, wind, z) * L, w = .05f;
+            quadOut(at(k * (W - .035f), belt, a - w), at(k * (W - .035f), belt, a + w), at(k * (t + .008f), H, b + w), at(k * (t + .008f), H, b - w), in);
+        }
+    material(MAT_GLASS);
+    glColor3f(.06f, .075f, .09f);
+    for (int k = -1; k <= 1; k += 2) quadOut(at(k * (W - .05f), belt, end * L), at(k * (W - .05f), belt, hood * L), at(k * t, H - .04f, r1), at(k * t, H - .04f, r0), in);
+    quadOut(at(-W + .1f, belt, hood * L), at(W - .1f, belt, hood * L), at(t - .03f, H - .03f, r1), at(-t + .03f, H - .03f, r1), in);
+    quadOut(at(-W + .1f, belt, end * L), at(W - .1f, belt, end * L), at(t - .03f, H - .03f, r0), at(-t + .03f, H - .03f, r0), in);
+    material(MAT_PLAIN);
+    for (int k = -1; k <= 1; k += 2) {
+        for (int e = -1; e <= 1; e += 2) {
+            glColor3f(.03f, .03f, .035f);
+            for (int i = 0; i < 4; i++) {  // a wheel with eight corners, as four quads
+                float a = i * PI / 4 + PI / 8, b = a + PI / 4, R = q.wheelR * 1.04f, z = e * q.wheelZ, x = k * (W + .012f);
+                quadOut(at(x, R + std::sin(a) * R, z + std::cos(a) * R), at(x, R + std::sin(b) * R, z + std::cos(b) * R), at(x, R - std::sin(a) * R, z - std::cos(a) * R), at(x, R - std::sin(b) * R, z - std::cos(b) * R), in);
+            }
+            glColor3f(.50f, .51f, .53f);
+            float R = q.wheelR, h = R * .45f, x = k * (W + .02f), z = e * q.wheelZ;
+            quadOut(at(x, R - h, z - h), at(x, R - h, z + h), at(x, R + h, z + h), at(x, R + h, z - h), in);
+        }
+        glColor3f(.85f, .87f, .88f);
+        quadOut(at(k * W * .52f, H * .37f, L + .01f), at(k * (W - .12f), H * .37f, L - .02f), at(k * (W - .12f), H * .44f, L - .05f), at(k * W * .52f, H * .43f, L - .02f), in);
+        glColor3f(.50f, .03f, .03f);
+        quadOut(at(k * W * .60f, H * .42f, -L - .01f), at(k * (W - .11f), H * .42f, -L - .01f), at(k * (W - .11f), H * .52f, -L * .985f), at(k * W * .60f, H * .52f, -L * .985f), in);
+    }
+}
+static void drawParked(const View &v, bool shadow) {
+    static bool ready = false;
+    if (!ready) fillCarPark();
+    ready = true;
+    int m = modern ? 1 : 0;
+    float wide = 373.f / STRETCHES;
+    lit(true);
+    for (int i = 0; i < STRETCHES; i++) {
+        V3 mid = airfield.at(657 + (i + .5f) * wide, 1304);
+        float d = dist2d(mid.x, mid.z, v.eye.x, v.eye.z);
+        if (d > (shadow ? 150 : std::min(1000.f, v.fogEnd)) || !visible(v, mid.x, mid.z, wide * .6f + 8)) continue;
+        const float MODELS = 42;
+        if (d - wide * .5f - 10 > MODELS || shadow || floorImage) {
+            GLuint &l = parkedList[m][i];
+            if (!l) {
+                l = glGenLists(1);
+                glNewList(l, GL_COMPILE);
+                glBegin(GL_QUADS);
+                for (const Parked &c : parked[i]) simpleCar(c);
+                glEnd();
+                glEndList();
+            }
+            enter();
+            glCallList(l);
+            glPopMatrix();
+            continue;
+        }
+        for (const Parked &c : parked[i]) {
+            V3 p = airfield.at(c.u, c.v, c.y);
+            float e = len(p - v.eye);
+            if (!visible(v, p.x, p.z, 3)) continue;
+            if (e > MODELS || !hasCarModel(c.type)) {
+                enter();
+                glBegin(GL_QUADS);
+                simpleCar(c);
+                glEnd();
+                glPopMatrix();
+                continue;
+            }
+            glPushMatrix();
+            glTranslatef(p.x, p.y, p.z);
+            glRotatef(deg(worldYaw(c.yaw > 0 ? PI / 2 : -PI / 2)), 0, 1, 0);
+            drawCarBody(c.type, c.type == C_TAXI ? V3(.85f, .62f, .05f) : c.paint, 0, c.u, e < 13 ? e : std::max(e, 25.f));
+            glPopMatrix();
+        }
+    }
 }
 
 // ---------- Terminals 1 and 2 ----------
@@ -1063,8 +1165,22 @@ static void hallNames(bool night) {  // red and green letters that shine after d
         flat(V3(u0 - 1.4f, 0, 948.2f), V3(u1 + 1.4f, 0, 948.2f), V3(u1 + 1.4f, 0, HALL_EDGE - .1f), V3(u0 - 1.4f, 0, HALL_EDGE - .1f), HALL_ROOF - .015f, -1);
     }
 }
+static void signs3(bool night) {  // the names on Terminal 3
+    material(MAT_LAMP);
+    if (!night)
+        glColor3f(.05f, .30f, .40f);
+    else if (modern)
+        glColor3f(.10f, .34f, .46f);
+    else
+        glColor3f(.35f, .85f, 1);
+    V3 right(onRight ? 1.f : -1.f, 0, 0);
+    blockText("HAZRAT SHAHJALAL INTERNATIONAL AIRPORT", V3(833, ROOF + 2.4f, 1290.1f), right, V3(0, 1, 0), V3(0, 0, 1), 4.6f);
+    blockText("TERMINAL 3", V3(833, 16.4f, 1240.6f), right, V3(0, 1, 0), V3(0, 0, 1), 2.6f);
+    blockText("HAZRAT SHAHJALAL INTERNATIONAL AIRPORT", V3(833, ROOF + 2.2f, 1053), right * -1, V3(0, 1, 0), V3(0, 0, -1), 4.2f);
+}
 static void glass(bool night) {
     hallNames(night);
+    signs3(night);
     for (const Pane &p : panes) {
         float k = .88f + .24f * std::fmod(std::fabs(p.a.x * 1.37f + p.a.z * 2.11f + p.y0 * 3.3f), 1.f);
         static const V3 DAY[] = {V3(.34f, .46f, .50f), V3(.42f, .54f, .58f), V3(.30f, .30f, .27f), V3(.14f, .24f, .26f), V3(.26f, .29f, .29f)},
@@ -1178,6 +1294,7 @@ void airportDraw(const View &v, float night, float time, bool shadow, int inside
             if (lamps && !modern) glEnable(GL_LIGHTING);
         }
         glPopMatrix();
+        drawParked(v, shadow);
         for (int i = 0; i < STAND_COUNT; i++) {
             const Stand &s = STANDS[i];
             V3 p = airfield.at(s.u, s.v), c = airfield.at(s.u, s.v - 33);

@@ -530,7 +530,7 @@ static void drawDeck() {  // the flight deck around the player
     V3 e = planeSeat(f.kind);
     glTranslatef(e.x, e.y, e.z);
     lit(true, mix(1.f, 5.f, L.night));
-    DeckView d = {f.speed, f.p.y - groundH(f.p.x, f.p.z, f.p.y), f.vy, f.yaw, f.pitch, f.roll, f.throttle, f.thrust, f.gear, f.flaps, f.steer, f.pull, L.night, e.x, liftOff(f)};
+    DeckView d = {std::fabs(f.speed), f.p.y - groundH(f.p.x, f.p.z, f.p.y), f.vy, f.yaw, f.pitch, f.roll, f.throttle, f.thrust, f.gear, f.flaps, f.steer, f.pull, L.night, e.x, liftOff(f)};
     drawFlightDeck(d);
     if (havePeople()) {
         Gait b;
@@ -1126,7 +1126,7 @@ static void updateSound() {
     s.jet = cityOn ? airportNoise(p.x, p.z, s.jetPan) : 0;
     if (G.fly >= 0) {
         s.jet = std::max(s.jet, .16f + (ownEyes() ? .50f : .80f) * flyers[G.fly].thrust);
-        s.speed = flyers[G.fly].speed * .22f;
+        s.speed = std::fabs(flyers[G.fly].speed) * .22f;
         s.jetPan = 0;
     }
     soundScene(s);
@@ -1210,6 +1210,7 @@ static void display() {
 static bool captured() {
     return wantMouse && G.mode != M_PAUSE && G.mode != M_TITLE && !bigMap && placeMenu < 0 && !botMode;
 }
+static void landNow();
 static void applyCursor() {
     glutSetCursor(captured() ? GLUT_CURSOR_NONE : GLUT_CURSOR_LEFT_ARROW);
     if (captured()) {
@@ -1371,6 +1372,7 @@ static void keyDown(unsigned char k, int, int) {
         G.note = radioName();
         G.noteTime = 3;
     }
+    if (k == 13 && G.fly >= 0) landNow();
     if (k == 'v' && !bigMap) changeView();
     if (k == 'u') {
         soundMute(!soundMuted());
@@ -1408,6 +1410,13 @@ static void hoverPlace(int x, int y) {
     int i = placeMenu >= 0 ? placeAt((float)x, (float)y, winW, winH) : -1;
     if (i >= 0) placeMenu = i;
 }
+static void landNow() {  // and back from the map to the plane, to watch it
+    landPlane();
+    if (guide.on && bigMap) {
+        bigMap = false;
+        applyCursor();
+    }
+}
 static void mapMouse(int b, int s, int x, int y) {
     if ((b == 3 || b == 4) && s == GLUT_DOWN) mapZoom(b == 3 ? 1 / 1.2f : 1.2f, (float)x, (float)y, winW, winH);
     if (b != GLUT_LEFT_BUTTON) return;
@@ -1425,6 +1434,11 @@ static void mapMouse(int b, int s, int x, int y) {
             mapCentre();
         return;
     }
+    if (landButtonAt((float)x, (float)y, winW, winH)) {
+        lastClick = -1;
+        landNow();
+        return;
+    }
     double now = seconds();
     float near = 8 * screenScale;
     bool twice = lastClick >= 0 && now - lastClick < .45 && !mapMoved && std::abs(x - clickX) < near && std::abs(y - clickY) < near;
@@ -1433,7 +1447,7 @@ static void mapMouse(int b, int s, int x, int y) {
     mapMoved = false;
     clickX = mapX = x;
     clickY = mapY = y;
-    if (twice) mapPick((float)x, (float)y, winW, winH);
+    if (twice && mapPick((float)x, (float)y, winW, winH)) landNow();
 }
 static void mouseBtn(int b, int s, int x, int y) {
     if (placeMenu >= 0) {
@@ -1487,6 +1501,7 @@ static Input readInput() {
     in.side = (float)keys['d'] - keys['a'];
     in.pull = (float)special[GLUT_KEY_DOWN] - special[GLUT_KEY_UP];
     if (G.fly >= 0 && !in.side) in.side = (float)special[GLUT_KEY_RIGHT] - special[GLUT_KEY_LEFT];
+    if (bigMap) in.pull = 0, in.side = (float)keys['d'] - keys['a'];  // there the arrows move the map
     in.sprint = shiftHeld;
     in.hand = in.jump = keys[' '];
     in.use = keys['e'];
@@ -1550,11 +1565,55 @@ static void reshape(int w, int h) {
 }
 
 // Test helpers: --bot plays the jobs without drawing and prints what happened. --shot FILE saves one frame.
+static void landTest(int n) {  // guided landings from anywhere, with LANDINGS=20 --bot
+    Rng r(5);
+    r.next();
+    int good = 0;
+    for (int i = 0; i < n; i++) {
+        Flyer &f = flyers[i % 2];
+        f.p = V3(r.range(mapX0 + 700, mapX1 - 700), r.range(120, 1400), r.range(i % 3 ? mapZ1 - 22000 : mapZ0 + 700, mapZ1 - 700));
+        if (i % 4 == 3) f.p = airfield.at(r.range(-3000, 3000), r.range(-1500, 1500), r.range(60, 500));
+        f.yaw = r.range(-PI, PI);
+        f.speed = r.range(85, 160);
+        f.air = true;
+        f.vy = f.pitch = f.roll = f.steer = f.pull = f.reverse = f.gear = f.flaps = 0;
+        f.throttle = f.thrust = .4f;
+        V3 from = f.p;
+        guideStart(f);
+        if (i % 5 == 4) guideSkip(f);
+        float hit = 0, power, side, pull, t = 0, off = 0, u = 0;
+        bool brake, end = false;
+        int e = 0, rounds = 0, phase = 0;
+        for (; t < 900 && !end; t += 1 / 60.f) {
+            end = !guideStep(f, power, side, pull, brake);
+            if (phase == 1 && guide.phase == 0) rounds++;
+            phase = guide.phase;
+            if (end) break;
+            int q = flightStep(f, power, side, pull, brake, 1 / 60.f, hit);
+            if (q == F_TOUCH) {
+                V3 d = f.p - airfield.o;
+                off = dot(d, airfield.v), u = dot(d, airfield.u) * guide.way, e = q;
+                std::printf("   touch %.1f m/s down at %.0f m/s\n", hit, f.speed);
+            }
+            if (q == F_CRASH || q == F_WATER) {
+                e = q;
+                break;
+            }
+            if (std::getenv("TRACE") && (int)(t * 60) % 600 == 0) std::printf("   %4.0f s phase %d left %6.0f high %5.0f speed %4.0f vy %5.1f roll %.2f power %.2f\n", t, guide.phase, guide.left, f.p.y, f.speed, f.vy, f.roll, f.throttle);
+        }
+        bool ok = end && e == F_TOUCH && std::fabs(off) < 12 && onRunway(f.p, 0);
+        good += ok;
+        std::printf("%2d %s from %.0f %.0f %.0f way %d: event %d after %.0f s, %.1f m beside the line at u %.0f, %d more rounds, stops at %.0f\n", i, ok ? "ok " : "BAD", from.x, from.y, from.z, guide.way, e, t, off, u, rounds, dot(f.p - airfield.o, airfield.u) * guide.way);
+        guide.on = false;
+    }
+    std::printf("%d of %d landed\n", good, n);
+}
 static void runBot() {
     eraseSave();
     newGame();
     startPlay();
     botMode = quiet = true;
+    if (std::getenv("LANDINGS")) return landTest(std::atoi(std::getenv("LANDINGS")));
     if (std::getenv("SEED")) rng = Rng(std::atoi(std::getenv("SEED")));
     if (std::getenv("JOB")) G.mission = std::atoi(std::getenv("JOB")) - 1;
     int last = -9, lastM = -1, fails = 0;

@@ -16,27 +16,52 @@ const PlaneSpec PLANE_SPECS[P_KINDS] = {
 // Schemes in the spirit of the airlines that fly here, without anybody's logo.
 struct Livery {
     V3 body, belly, a, b, fin, engine;
-    const char *title;
+    const char *title, *mark;
 };
 static const Livery PAINT[LIVERIES] = {
-    {V3(.96f, .96f, .95f), V3(.96f, .96f, .95f), V3(.00f, .30f, .16f), V3(.80f, .06f, .09f), V3(.96f, .96f, .95f), V3(.95f, .95f, .94f), "BANGLADESH"},
-    {V3(.96f, .96f, .96f), V3(.80f, .82f, .84f), V3(.04f, .15f, .42f), V3(.84f, .10f, .12f), V3(.04f, .15f, .42f), V3(.04f, .15f, .42f), "PADMA"},
-    {V3(.93f, .90f, .84f), V3(.80f, .77f, .72f), V3(.55f, .42f, .20f), V3(.36f, .10f, .16f), V3(.36f, .10f, .16f), V3(.88f, .85f, .79f), "GULF STAR"},
-    {V3(.97f, .97f, .97f), V3(.72f, .75f, .78f), V3(.02f, .42f, .48f), V3(.95f, .62f, .10f), V3(.02f, .42f, .48f), V3(.97f, .97f, .97f), "BENGAL AIR"}};
+    {V3(.96f, .96f, .95f), V3(.96f, .96f, .95f), V3(.00f, .30f, .16f), V3(.80f, .06f, .09f), V3(.00f, .30f, .16f), V3(.95f, .95f, .94f), "BANGLADESH", "S2-PCA"},
+    {V3(.96f, .96f, .96f), V3(.80f, .82f, .84f), V3(.04f, .15f, .42f), V3(.84f, .10f, .12f), V3(.04f, .15f, .42f), V3(.04f, .15f, .42f), "PADMA", "S2-PCB"},
+    {V3(.93f, .90f, .84f), V3(.80f, .77f, .72f), V3(.36f, .10f, .16f), V3(.66f, .50f, .24f), V3(.36f, .10f, .16f), V3(.88f, .85f, .79f), "GULF STAR", "A9-GSC"},
+    {V3(.97f, .97f, .97f), V3(.72f, .75f, .78f), V3(.02f, .42f, .48f), V3(.95f, .62f, .10f), V3(.02f, .42f, .48f), V3(.97f, .97f, .97f), "BENGAL AIR", "S2-PCD"}};
 
 // ---------- the fuselage ----------
 struct Ring {
     float top, low, half;
 };
+// Outlines of the noses, measured on photographs: distance from the tip in body heights, then the upper and
+// the lower line in body heights and half the width in half body widths.
+static const int NOSE = 11;
+static const float NOSES[3][NOSE][4] = {
+    {{0, .285f, .285f, 0}, {.05f, .375f, .175f, .27f}, {.11f, .435f, .125f, .41f}, {.22f, .550f, .090f, .585f}, {.34f, .645f, .064f, .70f}, {.47f, .738f, .042f, .795f},
+     {.67f, .832f, .020f, .890f}, {1.0f, .925f, .005f, .966f}, {1.35f, .972f, 0, .992f}, {1.7f, .995f, 0, 1}, {2.0f, 1, 0, 1}},
+    {{0, .330f, .330f, 0}, {.05f, .415f, .215f, .26f}, {.11f, .468f, .160f, .395f}, {.22f, .545f, .100f, .56f}, {.32f, .625f, .070f, .675f}, {.44f, .748f, .046f, .785f},
+     {.60f, .855f, .024f, .880f}, {.85f, .940f, .006f, .955f}, {1.15f, .982f, 0, .990f}, {1.45f, .998f, 0, 1}, {1.7f, 1, 0, 1}},
+    {{0, .350f, .350f, 0}, {.05f, .425f, .240f, .27f}, {.11f, .475f, .180f, .40f}, {.22f, .545f, .115f, .56f}, {.33f, .620f, .078f, .68f}, {.45f, .765f, .050f, .785f},
+     {.62f, .878f, .026f, .885f}, {.85f, .950f, .008f, .955f}, {1.10f, .985f, 0, .990f}, {1.35f, .998f, 0, 1}, {1.5f, 1, 0, 1}}};
+static bool dreamliner(const PlaneSpec &p) { return p.blades == 18; }
+static const float (*noseOf(const PlaneSpec &p))[4] { return NOSES[dreamliner(p) ? 0 : p.wheels > 2 ? 1 : 2]; }
+static float noseEnd(const PlaneSpec &p) { return noseOf(p)[NOSE - 1][0] * p.bodyH; }
+static float noseLine(const float (*q)[4], float x, int k) {  // a smooth line through the points, over the root of the distance, so that the tip is round
+    int i = 0;
+    while (i < NOSE - 2 && x > q[i + 1][0]) i++;
+    auto at = [&](int j) { return std::sqrt(q[j][0]); };
+    auto slope = [&](int j) {
+        if (j == 0) return (q[1][k] - q[0][k]) / (at(1) - at(0));
+        if (j == NOSE - 1) return 0.f;
+        float a = (q[j][k] - q[j - 1][k]) / (at(j) - at(j - 1)), b = (q[j + 1][k] - q[j][k]) / (at(j + 1) - at(j));
+        return a * b <= 0 ? 0.f : 2 * a * b / (a + b);
+    };
+    float w = at(i + 1) - at(i), t = clampf((std::sqrt(std::max(0.f, x)) - at(i)) / w, 0, 1), u = t * t, v = u * t;
+    return q[i][k] * (2 * v - 3 * u + 1) + slope(i) * w * (v - 2 * u + t) + q[i + 1][k] * (3 * u - 2 * v) + slope(i + 1) * w * (v - u);
+}
 static Ring ringAt(const PlaneSpec &p, float s) {
-    float nose = p.bodyH * 1.55f, tail = p.length * .305f, end = p.length - .3f, H = p.bodyH, W = p.bodyW / 2;
+    float tail = p.length * .305f, end = p.length - .3f, H = p.bodyH, W = p.bodyW / 2;
     Ring r = {H, 0, W};
-    if (s < nose) {
-        float t = clampf(s / nose, 0, 1), q = 1 - t, tip = .40f * H;
-        float up = std::pow(1 - std::pow(q, 2.1f), .70f), down = std::pow(1 - std::pow(q, 2.6f), .58f), side = std::pow(1 - std::pow(q, 2.3f), .56f);
-        r.top = tip + (H - tip) * up;
-        r.low = tip * (1 - down);
-        r.half = W * side;
+    if (s < noseEnd(p)) {
+        const float (*q)[4] = noseOf(p);
+        r.top = H * noseLine(q, s / H, 1);
+        r.low = H * noseLine(q, s / H, 2);
+        r.half = W * noseLine(q, s / H, 3);
     } else if (s > end - tail) {
         float t = clampf((s - end + tail) / tail, 0, 1);
         r.top = H * (1 - .10f * t * t);
@@ -44,15 +69,15 @@ static Ring ringAt(const PlaneSpec &p, float s) {
         r.half = W * (1 - .93f * std::pow(t, 1.75f));
     }
     // the fairing around the root of the wing
-    float a = p.wing + 1.2f, b = p.wing + p.root + 4.5f, k = clampf(std::min(s - a, b - s) / 5, 0, 1);
+    float a = p.wing + .2f, b = p.wing + p.root + 5.5f, k = clampf(std::min(s - a, b - s) / 6, 0, 1);
     k = k * k * (3 - 2 * k);
-    r.low -= .52f * k * H / 6;
+    r.low -= .70f * k * H / 6;
     return r;
 }
 static V3 skin(const PlaneSpec &p, float s, float a, float out = 0) {  // a: 0 on top, growing towards the left
     Ring r = ringAt(p, s);
     float c = (r.top + r.low) / 2, h = (r.top - r.low) / 2 + out, w = r.half + out, sa = std::sin(a), ca = std::cos(a);
-    if (ca < -.15f && r.low < -.01f) w += -r.low * .9f * std::min(1.f, (-ca - .15f) * 2);
+    if (ca < -.15f && r.low < -.01f) w += -r.low * 1.05f * std::min(1.f, (-ca - .15f) * 2);
     return V3(w * sa, p.belly + c + h * ca, -s);
 }
 static V3 skinNormal(const PlaneSpec &p, float s, float a) {
@@ -82,76 +107,82 @@ static float angleAt(const PlaneSpec &p, float s, float y) {
     Ring r = ringAt(p, s);
     return std::acos(clampf((y - (r.top + r.low) / 2) / ((r.top - r.low) / 2), -1, 1));
 }
-static void band(const PlaneSpec &p, float s0, float s1, float y0a, float y0b, float y1a, float y1b, V3 c) {  // a stripe along both sides
+// The painted rear: its edge leans back towards the belly in a curve, and other colours can run along it.
+static void rearPaint(const PlaneSpec &p, float at, float wide, V3 c, bool fine) {
+    int na = fine ? 40 : 12, ns = wide > 0 ? 1 : fine ? 30 : 9;
+    float end = p.length - .3f;
+    auto edge = [&](float a) {
+        float h = .5f - .5f * std::cos(a);  // 0 on top, 1 at the belly
+        return at - p.length * .02f + p.length * (.30f * h - .10f * h * h);
+    };
     col(c);
-    int n = 26;
-    for (int k = -1; k <= 1; k += 2)
-        for (int i = 0; i < n; i++) {
-            float t0 = (float)i / n, t1 = (i + 1.f) / n, a = mix(s0, s1, t0), b = mix(s0, s1, t1), e0 = t0 * t0, e1 = t1 * t1;
-            float lo0 = mix(y0a, y1a, e0), hi0 = mix(y0b, y1b, e0), lo1 = mix(y0a, y1a, e1), hi1 = mix(y0b, y1b, e1);
-            for (int j = 0; j < 3; j++) {
-                float f = j / 3.f, g = (j + 1) / 3.f;
-                sv(p, a, k * angleAt(p, a, mix(lo0, hi0, f)), .012f);
-                sv(p, b, k * angleAt(p, b, mix(lo1, hi1, f)), .012f);
-                sv(p, b, k * angleAt(p, b, mix(lo1, hi1, g)), .012f);
-                sv(p, a, k * angleAt(p, a, mix(lo0, hi0, g)), .012f);
-            }
+    for (int j = 0; j < na; j++) {
+        float a = j * 2 * PI / na, b = (j + 1) * 2 * PI / na, e0 = edge(a), e1 = edge(b);
+        for (int i = 0; i < ns; i++) {
+            float t = (float)i / ns, u = (i + 1.f) / ns, l0 = wide > 0 ? std::min(end, e0 + wide) : end, l1 = wide > 0 ? std::min(end, e1 + wide) : end, out = wide > 0 ? .022f : .012f;
+            sv(p, mix(e0, l0, t), a, out);
+            sv(p, mix(e0, l0, u), a, out);
+            sv(p, mix(e1, l1, u), b, out);
+            sv(p, mix(e1, l1, t), b, out);
         }
+    }
 }
 // Letters made of a few strokes, on a grid 4 wide and 6 high.
 static const char *strokesOf(char c) {
     switch (c) {
-        case 'A': return "0024,2440,1131";
-        case 'B': return "0006,0636,3633,0333,3330,3000";
+        case '-': return "1333";
+        case '0': return "1030,3041,4145,4536,3616,1605,0501,0110";
+        case '1': return "2026,2614";
+        case '2': return "0516,1636,3645,4544,4400,0040";
+        case '3': return "0516,1636,3645,4544,4433,3342,4241,4130,3010,1001,1333";
+        case '4': return "0602,0242,3630";
+        case '5': return "4606,0603,0333,3342,4241,4130,3000";
+        case '6': return "4536,3616,1605,0501,0110,1030,3041,4142,4233,3303";
+        case '7': return "0646,4610";
+        case '8': return "1636,3645,4544,4433,3342,4241,4130,3010,1001,0102,0213,1304,0405,0516,1333";
+        case '9': return "0110,1030,3041,4145,4536,3616,1605,0504,0413,1343";
+        case 'A': return "0026,2640,1232";
+        case 'B': return "0006,0636,3645,4544,4433,3342,4241,4130,3000,0333";
+        case 'C': return "4536,3616,1605,0501,0110,1030,3041";
         case 'D': return "0006,0626,2644,4442,4220,2000";
         case 'E': return "0006,0646,0333,0040";
         case 'F': return "0006,0646,0333";
-        case 'G': return "4606,0600,0040,4043,4323";
+        case 'G': return "4536,3616,1605,0501,0110,1030,3041,4143,4323";
         case 'H': return "0006,4046,0343";
-        case 'C': return "4606,0600,0040";
         case 'I': return "2026";
-        case 'J': return "4640,4000,0002";
+        case 'J': return "4641,4130,3010,1001";
         case 'K': return "0006,0246,1440";
-        case 'O': return "0006,0646,4640,4000";
+        case 'L': return "0600,0040";
+        case 'M': return "0006,0623,2346,4640";
+        case 'N': return "0006,0640,4046";
+        case 'O': return "1030,3041,4145,4536,3616,1605,0501,0110";
+        case 'P': return "0006,0636,3645,4544,4433,3303";
+        case 'R': return "0006,0636,3645,4544,4433,3303,2340";
+        case 'S': return "4536,3616,1605,0504,0413,1333,3342,4241,4130,3010,1001";
+        case 'T': return "0646,2620";
+        case 'U': return "0601,0110,1030,3041,4146";
         case 'V': return "0620,2046";
         case 'W': return "0610,1024,2430,3046";
         case 'Y': return "0623,4623,2320";
         case 'Z': return "0646,4600,0040";
-        case '1': return "2026,2614";
-        case '2': return "0646,4643,4303,0300,0040";
-        case '3': return "0646,4640,4000,1343";
-        case '4': return "0602,0242,3630";
-        case '0': return "0006,0646,4640,4000";
-        case '5': return "4606,0603,0343,4340,4000";
-        case '6': return "4606,0600,0040,4043,4303";
-        case '7': return "0646,4610";
-        case '8': return "0006,0646,4640,4000,0343";
-        case '9': return "4640,4606,0603,0343";
-        case 'L': return "0600,0040";
-        case '-': return "1333";
-        case 'M': return "0006,0623,2346,4640";
-        case 'N': return "0006,0640,4046";
-        case 'P': return "0006,0646,4643,4303";
-        case 'R': return "0006,0646,4643,4303,2340";
-        case 'S': return "4606,0603,0343,4340,4000";
-        case 'T': return "0646,2620";
-        case 'U': return "0600,0040,4046";
     }
     return "";
 }
-static void title(const PlaneSpec &p, const char *text, float at, float y, float size, V3 c) {
+static float before(const char *text, int n, float space) {  // where letter n begins: an I is narrower than the others
+    float x = 0;
+    for (int i = 0; i < n; i++) x += text[i] == 'I' ? space - 2.6f : text[i] == ' ' ? space - 1.4f : space;
+    return x - (text[n] == 'I' ? 1.3f : 0);
+}
+static void title(const PlaneSpec &p, const char *text, float at, float y, float size, V3 c, float bold = .56f) {
     col(c);
-    float u = size / 6, adv = u * 5.4f, L = std::strlen(text) * adv;
+    float u = size / 6, L = before(text, (int)std::strlen(text), 5.7f) * u;
     for (int k = -1; k <= 1; k += 2)
         for (size_t i = 0; text[i]; i++) {
-            float x0 = k > 0 ? at + i * adv : at + L - i * adv, way = k > 0 ? 1.f : -1.f;  // read from the nose on the left, towards it on the right
+            float x0 = k > 0 ? at + before(text, (int)i, 5.7f) * u : at + L - before(text, (int)i, 5.7f) * u, way = k > 0 ? 1.f : -1.f;  // read from the nose on the left, towards it on the right
             const char *q = strokesOf(text[i]);
             while (*q) {
                 float ax = (q[0] - '0') * u, ay = (q[1] - '0') * u, bx = (q[2] - '0') * u, by = (q[3] - '0') * u;
-                if (text[i] == 'A' && q[1] == '0') by = 6 * u;
-                if (text[i] == 'A' && q[3] == '0') ay = 6 * u;
-                if (text[i] == 'A' && q[1] == '1') ay = by = 2 * u;
-                float dx = bx - ax, dy = by - ay, l = std::sqrt(dx * dx + dy * dy), w = u * .48f, nx = -dy / l * w, ny = dx / l * w;
+                float dx = bx - ax, dy = by - ay, l = std::sqrt(dx * dx + dy * dy), w = u * bold, nx = -dy / l * w, ny = dx / l * w;
                 dx *= w / l;
                 dy *= w / l;
                 float px[4] = {ax - dx + nx, ax - dx - nx, bx + dx - nx, bx + dx + nx}, py[4] = {ay - dy + ny, ay - dy - ny, by + dy - ny, by + dy + ny};
@@ -165,16 +196,13 @@ static void title(const PlaneSpec &p, const char *text, float at, float y, float
         }
 }
 void blockText(const char *text, V3 at, V3 along, V3 up, V3 out, float size) {  // flat letters, at: the middle of the bottom edge
-    float u = size / 6, adv = u * 5.6f, L = std::strlen(text) * adv - u * 1.6f;
+    float u = size / 6, L = (before(text, (int)std::strlen(text), 5.6f) - 1.6f) * u;
     glNormal3f(out.x, out.y, out.z);
     for (size_t i = 0; text[i]; i++) {
-        float x0 = i * adv - L / 2;
+        float x0 = before(text, (int)i, 5.6f) * u - L / 2;
         const char *q = strokesOf(text[i]);
         while (*q) {
             float ax = (q[0] - '0') * u, ay = (q[1] - '0') * u, bx = (q[2] - '0') * u, by = (q[3] - '0') * u;
-            if (text[i] == 'A' && q[1] == '0') by = 6 * u;
-            if (text[i] == 'A' && q[3] == '0') ay = 6 * u;
-            if (text[i] == 'A' && q[1] == '1') ay = by = 2 * u;
             float dx = bx - ax, dy = by - ay, l = std::sqrt(dx * dx + dy * dy), w = u * .46f, nx = -dy / l * w, ny = dx / l * w;
             dx *= w / l;
             dy *= w / l;
@@ -194,7 +222,7 @@ struct Section {
     float chord, thick;
     V3 up;    // which way its upper side looks
 };
-static void wingSkin(const std::vector<Section> &w, V3 upper, V3 lower, int n) {
+static void wingSkin(const std::vector<Section> &w, V3 upper, V3 lower, int n, bool bare = false) {  // bare: with an unpainted front edge
     auto at = [&](const Section &q, int i) {  // around the section: 0 front, n back on top, 2n front again
         float t = i <= n ? (float)i / n : 2 - (float)i / n, x = t * t * (3 - 2 * t) * .6f + t * .4f;
         float th = q.thick * (2.96f * std::sqrt(x) - 1.26f * x - 3.5f * x * x + 2.84f * x * x * x - 1.04f * x * x * x * x) * .5f;
@@ -203,7 +231,9 @@ static void wingSkin(const std::vector<Section> &w, V3 upper, V3 lower, int n) {
     for (size_t k = 0; k + 1 < w.size(); k++)
         for (int i = 0; i < 2 * n; i++) {
             V3 a = at(w[k], i), b = at(w[k + 1], i), c = at(w[k + 1], i + 1), d = at(w[k], i + 1);
-            col(i < n ? upper : lower);
+            bool front = bare && (i == 0 || i == 2 * n - 1);
+            if (bare) material(front ? MAT_CHROME : MAT_CLEANPAINT);
+            col(front ? V3(.80f, .81f, .83f) : i >= n ? lower : bare && i >= n * .22f && i < n * .67f ? upper * .82f : upper);
             quadOut(a, b, c, d, mix(w[k].lead, w[k + 1].lead, .5f) + V3(0, 0, -.4f * (w[k].chord + w[k + 1].chord) / 2));
         }
     const Section &e = w.back();  // the end
@@ -218,7 +248,7 @@ static float wingChord(const PlaneSpec &p, float y) {
 }
 static float wingHeight(const PlaneSpec &p, float y) {
     float t = y / (p.span / 2);
-    return p.wingY + p.rise * (.45f * t + .55f * t * t);
+    return p.wingY + p.rise * (.70f * t + .30f * t * t * t);
 }
 static std::vector<Section> wingOf(const PlaneSpec &p, int side, bool fine) {
     std::vector<Section> w;
@@ -265,20 +295,34 @@ static void turned(V3 c, const float (*r)[2], int n, int seg, float zig = 0) {  
 }
 static V3 engineAt(const PlaneSpec &p, int side) {  // the middle of the inlet
     float y = p.engine;
-    return V3(side * y, wingHeight(p, y) - p.cowl - (p.wheels > 2 ? .62f : .30f), -wingLead(p, y) + p.cowlLen * .70f);
+    return V3(side * y, p.cowl + (dreamliner(p) ? .74f : p.wheels > 2 ? .92f : .50f), -wingLead(p, y) + p.cowlLen * .80f);
 }
 static void engine(const PlaneSpec &p, int side, V3 paint, bool fine) {
     V3 c = engineAt(p, side);
     float R = p.cowl, L = p.cowlLen;
-    int seg = fine ? 36 : 14;
+    int seg = fine ? 48 : 14;
     material(MAT_CHROME);
     glColor3f(.80f, .81f, .83f);
     const float lip[][2] = {{.55f, R * .80f}, {.12f, R * .83f}, {0, R * .88f}, {.10f, R * .93f}, {.32f, R * .965f}};
     turned(c, lip, 5, seg);
     material(MAT_CLEANPAINT);
     col(paint);
-    const float cowl[][2] = {{.32f, R * .965f}, {L * .22f, R}, {L * .42f, R}, {L * .62f, R * .955f}, {L * .80f, R * .86f}};
-    turned(c, cowl, 5, seg, p.blades == 18 ? .22f : 0);
+    const float cowl[][2] = {{.32f, R * .965f}, {L * .14f, R * .992f}, {L * .26f, R}, {L * .42f, R * .995f}, {L * .56f, R * .965f}, {L * .69f, R * .915f}, {L * .80f, R * .85f}};
+    turned(c, cowl, 7, seg, dreamliner(p) ? .30f : 0);
+    if (fine) {  // where the parts of the cowling meet
+        glColor3f(.42f, .43f, .45f);
+        for (float x : {.24f, .50f}) {
+            float r = R * (x < .3f ? 1.f : .981f) + .006f;
+            const float seam[][2] = {{L * x, r}, {L * x + .03f, r}};
+            turned(c, seam, 2, seg);
+        }
+        col(paint);
+        for (int k = -1; k <= 1; k += 2) {  // the small fins that guide the air over the wing
+            float a = PI / 2 + k * .75f, r = R * .99f;
+            V3 o(std::cos(a), std::sin(a), 0), q = V3(c.x, c.y, c.z) + o * r, w(-o.y * .02f, o.x * .02f, 0);
+            for (int e = -1; e <= 1; e += 2) quadOut(q + V3(0, 0, -L * .20f) + w * (float)e, q + V3(0, 0, -L * .42f) + w * (float)e, q + V3(0, 0, -L * .42f) + o * .34f, q + V3(0, 0, -L * .33f) + o * .34f, q - w * (e * 50.f));
+        }
+    }
     material(MAT_PLAIN);
     glColor3f(.10f, .10f, .11f);
     const float duct[][2] = {{.55f, R * .80f}, {1.0f, R * .81f}};
@@ -288,7 +332,7 @@ static void engine(const PlaneSpec &p, int side, V3 paint, bool fine) {
     material(MAT_CHROME);
     glColor3f(.42f, .40f, .38f);
     const float core[][2] = {{L * .60f, R * .60f}, {L * .82f, R * .55f}, {L * .98f, R * .40f}};
-    turned(c, core, 3, seg, p.blades == 18 ? .12f : 0);
+    turned(c, core, 3, seg, dreamliner(p) ? .12f : 0);
     glColor3f(.30f, .28f, .27f);
     const float cone[][2] = {{L * .90f, R * .30f}, {L * 1.16f, .02f}};
     turned(c, cone, 2, seg);
@@ -296,7 +340,7 @@ static void engine(const PlaneSpec &p, int side, V3 paint, bool fine) {
     material(MAT_CLEANPAINT);
     col(paint);
     float y = p.engine, top = wingHeight(p, y), lead = -wingLead(p, y);
-    V3 a(side * y, c.y + R * .93f, c.z - L * .30f), b(side * y, top + .05f, lead + .4f), d(side * y, top - .15f, lead - wingChord(p, y) * .55f), e(side * y, c.y + R * .50f, c.z - L * .92f), w(.17f, 0, 0), in = (a + d) * .5f;
+    V3 a(side * y, c.y + R * .93f, c.z - L * .38f), b(side * y, std::max(top + .12f, c.y + R * .97f), lead + .3f), d(side * y, top - .15f, lead - wingChord(p, y) * .55f), e(side * y, c.y + R * .50f, c.z - L * .92f), w(.17f, 0, 0), in = (a + d) * .5f;
     quadOut(a - w, b - w, d - w, e - w, in + V3(9, 0, 0));
     quadOut(a + w, b + w, d + w, e + w, in - V3(9, 0, 0));
     quadOut(a - w, a + w, b + w, b - w, in - V3(0, 5, 5));
@@ -371,7 +415,7 @@ static void landingGear(const PlaneSpec &p) {
     strut(V3(-.35f, r, -p.noseGear), V3(.35f, r, -p.noseGear), .07f);
     for (int k = -1; k <= 1; k += 2) {
         glColor3f(.90f, .90f, .90f);
-        quadOut(V3(k * .55f, p.belly + .05f, -p.noseGear + 1.9f), V3(k * .55f, p.belly + .05f, -p.noseGear - .8f), V3(k * .62f, p.belly - .85f, -p.noseGear - .8f), V3(k * .62f, p.belly - .85f, -p.noseGear + 1.9f), V3(0, p.belly, -p.noseGear));
+        quadOut(V3(k * .42f, p.belly + .25f, -p.noseGear + 1.2f), V3(k * .42f, p.belly + .10f, -p.noseGear - .5f), V3(k * .50f, p.belly - .48f, -p.noseGear - .4f), V3(k * .50f, p.belly - .42f, -p.noseGear + 1.0f), V3(0, p.belly, -p.noseGear));
         tyre(V3(k * (big ? .40f : .22f), r, -p.noseGear), r, big ? .34f : .20f);
         float x = k * p.track / 2;
         material(MAT_CLEANPAINT);
@@ -395,9 +439,19 @@ static void landingGear(const PlaneSpec &p) {
 }
 
 // ---------- the whole aeroplane ----------
+static void roundPane(const PlaneSpec &p, int side, float s, float wide, float y0, float y1, float out) {  // with its corners cut
+    float w = wide / 2, c = wide * .30f, X[4] = {s - w, s - w + c, s + w - c, s + w};
+    for (int i = 0; i < 3; i++) {
+        float d0 = i == 0 ? c : 0, d1 = i == 2 ? c : 0;
+        sv(p, X[i], side * angleAt(p, X[i], y0 + d0), out);
+        sv(p, X[i + 1], side * angleAt(p, X[i + 1], y0 + d1), out);
+        sv(p, X[i + 1], side * angleAt(p, X[i + 1], y1 - d1), out);
+        sv(p, X[i], side * angleAt(p, X[i], y1 - d0), out);
+    }
+}
 static void body(const PlaneSpec &p, const Livery &c, bool fine) {
-    int ns = fine ? 56 : 22, na = fine ? 48 : 14;
-    float end = p.length - .3f, nose = p.bodyH * 1.55f;
+    int ns = fine ? 78 : 22, na = fine ? 56 : 14;
+    float end = p.length - .3f, nose = noseEnd(p);
     material(MAT_CLEANPAINT);
     std::vector<float> S;
     for (int i = 0; i <= ns; i++) {  // closer together at the nose
@@ -419,50 +473,43 @@ static void body(const PlaneSpec &p, const Livery &c, bool fine) {
         glNormal3f(0, 0, -1);
         for (V3 v : {V3(0, ey, -p.length), V3(0, ey, -p.length), V3(std::sin(b) * e.half, ey + std::cos(b) * h, -end), V3(std::sin(a) * e.half, ey + std::cos(a) * h, -end)}) glVertex3f(v.x, v.y, v.z);
     }
-    // stripes
     material(MAT_CLEANPAINT);
-    float H = p.bodyH;
-    if (&c == &PAINT[0]) {
-        band(p, p.length * .60f, p.length * .97f, H * .02f, H * .03f, H * .62f, H * .86f, c.a);
-        band(p, p.length * .64f, p.length * .97f, H * .02f, H * .025f, H * .87f, H * .93f, c.b);
-    } else {
-        band(p, p.length * .02f + 5, p.length * .93f, H * .33f, H * .37f, H * .62f, H * .80f, c.a);
-        band(p, p.length * .02f + 5, p.length * .93f, H * .30f, H * .32f, H * .54f, H * .60f, c.b);
-    }
+    float H = p.bodyH, rear = p.length * .735f;
+    rearPaint(p, rear, 0, c.a, fine);
+    rearPaint(p, rear - p.length * .012f, p.length * .020f, c.b, fine);
     if (!fine) {  // windows are one dark line from far away
         material(MAT_GLASS);
         glColor3f(.16f, .19f, .23f);
         for (int k = -1; k <= 1; k += 2) patch(p, nose, p.length * .86f, k * angleAt(p, p.length / 2, H * .60f), k * angleAt(p, p.length / 2, H * .555f), .015f, 3);
-        patch(p, H * .42f, H * .62f, -.95f, .95f, .015f, 1, 6);
+        patch(p, H * .26f, H * .42f, -1.15f, 1.15f, .015f, 1, 6);
         return;
     }
     // cabin windows and doors
-    bool dream = p.blades == 18;
+    bool dream = dreamliner(p);
     float pitch = dream ? .56f : .53f, wide = dream ? .28f : .23f, high = dream ? .47f : .36f, sill = H * (p.wheels > 2 ? .555f : .60f), floor = H * (p.wheels > 2 ? .36f : .42f);
     for (int k = -1; k <= 1; k += 2) {
         for (float s = p.door[0] + 1.3f; s < p.length * .855f; s += pitch) {
             bool gap = false;
             for (float d : p.door) gap = gap || (d > 0 && std::fabs(s - d) < .95f);
             if (gap) continue;
-            float a = angleAt(p, s, sill), b = angleAt(p, s, sill + high);
             material(MAT_CLEANPAINT);
-            glColor3f(.70f, .71f, .73f);
-            patch(p, s - wide / 2 - .035f, s + wide / 2 + .035f, k * (a + .015f), k * (b - .015f), .011f);
+            glColor3f(.62f, .64f, .67f);
+            roundPane(p, k, s, wide + .07f, sill - .035f, sill + high + .035f, .028f);
             material(MAT_GLASS);
-            glColor3f(.10f, .13f, .17f);
-            patch(p, s - wide / 2, s + wide / 2, k * a, k * b, .017f);
+            glColor3f(.07f, .09f, .12f);
+            roundPane(p, k, s, wide, sill, sill + high, .034f);
         }
         material(MAT_CLEANPAINT);
         for (float d : p.door) {
             if (d <= 0) continue;
             float w = p.wheels > 2 ? .54f : .43f, a = angleAt(p, d, floor), b = angleAt(p, d, floor + 1.95f);
             glColor3f(.45f, .47f, .50f);
-            for (int q = -1; q <= 1; q += 2) patch(p, d + q * w - .025f, d + q * w + .025f, k * a, k * b, .016f, 1, 5);
-            patch(p, d - w, d + w, k * a, k * (a - .018f), .016f);
-            patch(p, d - w, d + w, k * b, k * (b + .018f), .016f);
+            for (int q = -1; q <= 1; q += 2) patch(p, d + q * w - .025f, d + q * w + .025f, k * a, k * b, .028f, 1, 5);
+            patch(p, d - w, d + w, k * a, k * (a - .018f), .028f);
+            patch(p, d - w, d + w, k * b, k * (b + .018f), .028f);
             glColor3f(.10f, .12f, .15f);
             float g = angleAt(p, d, floor + 1.25f), h = angleAt(p, d, floor + 1.6f);
-            patch(p, d - .13f, d + .13f, k * g, k * h, .018f);
+            patch(p, d - .13f, d + .13f, k * g, k * h, .032f);
         }
         // cargo doors, on the right only
         if (k < 0 && p.wheels > 2)
@@ -473,28 +520,67 @@ static void body(const PlaneSpec &p, const Livery &c, bool fine) {
                 patch(p, d - 1.35f, d + 1.35f, k * b, k * (b + .014f), .016f);
             }
     }
-    // the windscreen
-    material(MAT_GLASS);
-    glColor3f(.05f, .07f, .09f);
-    int panes = dream ? 2 : 3;
-    float s0 = H * (dream ? .30f : .36f), s1 = H * (dream ? .52f : .54f);
-    for (int k = -1; k <= 1; k += 2)
-        for (int i = 0; i < panes; i++) {
-            float a = mix(.03f, 1.18f, (float)i / panes), b = mix(.03f, 1.18f, (i + 1.f) / panes) - .05f, back = i * .30f;
-            for (int q = 0; q < 6; q++) {
-                float t = q / 6.f, u = (q + 1) / 6.f, a0 = mix(a, b, t), a1 = mix(a, b, u);
-                float f0 = s0 + back * .4f + t * .22f, f1 = s0 + back * .4f + u * .22f, g0 = s1 + back * .9f + t * .18f - (i == panes - 1 ? t * .15f : 0), g1 = s1 + back * .9f + u * .18f - (i == panes - 1 ? u * .15f : 0);
-                for (int e = 0; e < 3; e++) {
-                    float x = e / 3.f, y = (e + 1) / 3.f;
-                    sv(p, mix(f0, g0, x), k * a0, .02f);
-                    sv(p, mix(f0, g0, y), k * a0, .02f);
-                    sv(p, mix(f1, g1, y), k * a1, .02f);
-                    sv(p, mix(f1, g1, x), k * a1, .02f);
+    // the windscreen: {distance from the tip, height} of the corners in body heights, lower front, upper front, upper back, lower back;
+    // a height of 2 stands for the middle of the nose
+    static const float PANES[3][3][4][2] = {
+        {{{.268f, 2}, {.450f, 2}, {.505f, .700f}, {.330f, .548f}}, {{.350f, .546f}, {.525f, .698f}, {.655f, .668f}, {.590f, .556f}}, {{0, 0}, {0, 0}, {0, 0}, {0, 0}}},
+        {{{.300f, 2}, {.428f, 2}, {.450f, .715f}, {.335f, .590f}}, {{.350f, .588f}, {.466f, .714f}, {.550f, .708f}, {.480f, .584f}}, {{.497f, .584f}, {.567f, .706f}, {.660f, .690f}, {.640f, .590f}}},
+        {{{.315f, 2}, {.440f, 2}, {.465f, .735f}, {.350f, .600f}}, {{.367f, .598f}, {.483f, .734f}, {.580f, .726f}, {.510f, .594f}}, {{.530f, .594f}, {.600f, .724f}, {.700f, .706f}, {.690f, .600f}}}};
+    for (int lap = 0; lap < 2; lap++) {  // a frame, and the glass on it
+        material(lap ? MAT_GLASS : MAT_CLEANPAINT);
+        if (lap) glColor3f(.03f, .04f, .055f);
+        else glColor3f(.33f, .34f, .36f);
+        for (int k = -1; k <= 1; k += 2)
+            for (const auto &q : PANES[dream ? 0 : p.wheels > 2 ? 1 : 2]) {
+                if (q[1][0] <= 0) continue;
+                float S[4], A[4], ms = 0, ma = 0;
+                for (int e = 0; e < 4; e++) {
+                    S[e] = q[e][0] * H;
+                    A[e] = q[e][1] > 1 ? .035f : angleAt(p, S[e], q[e][1] * H);
+                    ms += S[e] / 4;
+                    ma += A[e] / 4;
                 }
+                if (!lap)
+                    for (int e = 0; e < 4; e++) {
+                        S[e] += S[e] > ms ? .055f : -.055f;
+                        A[e] = std::max(.004f, A[e] + (A[e] > ma ? .035f : -.035f));
+                    }
+                const int N = 8, M = 5;
+                for (int i = 0; i < N; i++)
+                    for (int j = 0; j < M; j++)
+                        for (int e = 0; e < 4; e++) {
+                            float u = (i + (e == 1 || e == 2)) / (float)N, v = (j + (e > 1)) / (float)M;
+                            sv(p, mix(mix(S[0], S[3], u), mix(S[1], S[2], u), v), k * mix(mix(A[0], A[3], u), mix(A[1], A[2], u), v), lap ? .034f : .024f);
+                        }
             }
-        }
+    }
     material(MAT_CLEANPAINT);
-    title(p, c.title, p.door[0] + 2.4f, H * .72f, p.bodyH * .17f, c.a);
+    glColor3f(.60f, .61f, .63f);  // where the parts of the body meet, and the edge of the cap over the radar
+    patch(p, H * .245f, H * .245f + .025f, .60f, 2 * PI - .60f, .010f, 1, 36);
+    patch(p, H * .245f, H * .245f + .025f, -.60f, .60f, .010f, 1, 8);
+    for (float t : {.165f, .31f, .585f, .70f}) patch(p, p.length * t, p.length * t + .025f, 0, 2 * PI, .007f, 1, 40);
+    auto blade = [&](float s, float side, float len, float high) {  // an aerial
+        V3 a = skin(p, s, side), n = V3(0, side > 1 ? -1.f : 1.f, 0);
+        for (int k = -1; k <= 1; k += 2) quadOut(a + V3(k * .05f, -n.y * .05f, 0), a + V3(k * .05f, -n.y * .05f, -len), a + n * high + V3(0, 0, -len * 1.15f), a + n * high + V3(0, 0, -len * .6f), a - V3(k * 9.f, 0, 0));
+    };
+    glColor3f(.93f, .93f, .93f);
+    blade(p.length * .17f, 0, .75f, .55f);
+    blade(p.length * .60f, 0, .75f, .55f);
+    blade(p.length * .22f, PI, .60f, .42f);
+    blade(p.length * .64f, PI, .60f, .42f);
+    if (p.wheels > 2)  // the flat dome of the satellite aerial
+        for (int i = 0; i < 12; i++)
+            for (int j = 0; j < 8; j++) {
+                V3 v[4], m = skin(p, p.length * .52f, 0);
+                for (int e = 0; e < 4; e++) {
+                    float t = (i + (e == 1 || e == 2)) / 12.f * PI, a = (j + (e > 1)) / 8.f * PI;
+                    v[e] = m + V3(std::cos(a) * std::sin(t) * .85f, std::sin(a) * std::sin(t) * .36f - .06f, std::cos(t) * 1.9f);
+                }
+                quadOut(v[0], v[1], v[2], v[3], m);
+            }
+    title(p, c.title, p.door[0] + 2.0f, H * .725f, H * .185f, c.a);
+    title(p, dream ? "787" : p.wheels > 2 ? "777-300ER" : "737-800", p.door[0] - 2.1f, H * .17f, H * .07f, c.a, .50f);
+    title(p, c.mark, p.length * .655f, H * .725f, H * .075f, c.a, .50f);
 }
 static void tail(const PlaneSpec &p, const Livery &c, bool fine) {
     int n = fine ? 8 : 4;
@@ -526,9 +612,8 @@ static void tail(const PlaneSpec &p, const Livery &c, bool fine) {
                     }
         };
         if (&c == &PAINT[0]) {
-            swoosh(-.25f, .55f, .55f, 1.6f, c.a);
-            swoosh(.60f, .74f, 1.7f, 1.9f, c.b);
-            swoosh(-.6f, -.32f, .32f, .50f, c.b);
+            swoosh(.10f, .34f, .95f, 1.5f, c.b);
+            swoosh(.42f, .50f, 1.65f, 1.8f, V3(.95f, .95f, .95f));
         } else {
             swoosh(-.2f, .12f, .70f, 1.2f, c.b);
             swoosh(.22f, .30f, 1.3f, 1.4f, V3(.95f, .95f, .95f));
@@ -542,7 +627,7 @@ static void tail(const PlaneSpec &p, const Livery &c, bool fine) {
             Section q = {V3(k * semi * t, y + semi * t * .11f, -(at + semi * t * std::tan(38 * PI / 180) + (t > .95f ? .35f : 0))), mix(root, root * .32f, t) * (t > .95f ? .75f : 1), .09f, V3(0, 1, 0)};
             s.push_back(q);
         }
-        wingSkin(s, V3(.80f, .81f, .82f), V3(.76f, .77f, .78f), n);
+        wingSkin(s, V3(.74f, .76f, .78f), V3(.68f, .70f, .72f), fine ? 10 : 4, true);
     }
 }
 static void flapsOut(const PlaneSpec &p, float drop) {  // hanging behind the wing for the landing
@@ -567,7 +652,7 @@ static void whole(const PlaneSpec &p, const Livery &c, bool fine) {
     material(MAT_CLEANPAINT);
     for (int k = -1; k <= 1; k += 2) {
         std::vector<Section> w = wingOf(p, k, fine);
-        wingSkin(w, V3(.78f, .79f, .80f), V3(.72f, .73f, .75f), fine ? 9 : 4);
+        wingSkin(w, V3(.60f, .62f, .64f), V3(.55f, .57f, .59f), fine ? 12 : 4, true);
     }
     tail(p, c, fine);
     for (int k = -1; k <= 1; k += 2) {
@@ -626,7 +711,7 @@ V3 planeSeat(int kind) {
 }
 void drawPlane(int kind, int livery, float dist, float gear, float fan, float flaps, bool shadow) {
     const PlaneSpec &p = PLANE_SPECS[kind];
-    int m = modern ? 1 : 0, far = dist > 420 || shadow;
+    int m = modern ? 1 : 0, far = dist > 320 || shadow;
     GLuint &l = lists[m][kind][livery][far];
     if (!l) {
         l = glGenLists(1);

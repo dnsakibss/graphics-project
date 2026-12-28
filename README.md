@@ -20,6 +20,7 @@ Terminal 3 of Hazrat Shahjalal International Airport
 | ![Terminal 1 at night with red letters on the roof](docs/terminal1-night.jpg) Terminal 1 at night | ![The glass control tower beside a white office block](docs/control-tower.jpg) The control tower |
 | ![A pointed concrete arch over a canal beside 300 Feet Road](docs/canal-bridge.jpg) A canal bridge on 300 Feet Road | ![300 Feet Road with its white lamps, red walkway and canal](docs/300-feet.jpg) 300 Feet Road |
 | ![Inside an underpass of 300 Feet Road](docs/underpass.jpg) An underpass on 300 Feet Road | ![The cockpit of the plane during take-off](docs/plane-cockpit.jpg) In the cockpit |
+| ![Rows of parked cars on the decks of a car park](docs/car-park.jpg) The car park of Terminal 3 | ![The map with the runway marked in purple and a landing button](docs/landing-map.jpg) Picking the runway on the map to land |
 
 ![A Bajaj Pulsar 150 and a Yamaha R15 with riders in helmets](docs/bikes.jpg)
 
@@ -55,7 +56,7 @@ First person from the driver's seat
 - Two ways to the bridge: over Bosila Bridge and through Keraniganj, or from Dhanmondi by New Market, Dhaka University and Gulistan
 - Maps of Kuril, Chattogram and Sylhet, and one invented city
 - Hazrat Shahjalal International Airport with all three terminals, and Boeing 787, 777-300ER and 737 planes that land, taxi, park and take off
-- Two planes you can fly yourself, a Boeing 787-8 and a 777-300ER, with a working cockpit
+- Two planes you can fly yourself, a Boeing 787-8 and a 777-300ER, with a working cockpit, reverse, and a guided landing that you start on the map
 - 300 Feet Road from Kuril to Kanchan Bridge, with its canals, underpasses, footbridges and bridges
 - Two motorbikes to ride, a Bajaj Pulsar 150 and a Yamaha R15
 - A list of 62 places to go to at once (press J)
@@ -109,15 +110,18 @@ Press J and choose **Fly a plane yourself**. Walk up to the 787 or the 777 and p
 
 | Key | Action |
 | --- | --- |
-| W, S | More or less power. On the ground S brakes |
+| W, S | More or less power. On the ground S brakes, and backs the plane up when you keep holding it |
 | A D, or left and right arrow | Steer on the ground, turn in the air |
 | Down arrow | Nose up |
 | Up arrow | Nose down |
 | Space | Brakes |
+| Enter | Land at the airport. A second press takes you straight to the runway |
 | V | Camera: behind the plane, further away, or in the cockpit |
 | E | Leave the plane when it stands still |
 
 Taxi to the runway, hold W, and pull the nose up with the down arrow at about 260 km/h. The line at the bottom of the screen says what to do next. To land, line up with the runway, keep the wings level and sink slowly. The wheels and flaps work by themselves. A hard landing or a building ends the flight.
+
+The plane can also land by itself. While flying, open the map with M and double-click the runway, which is marked in purple, or press Enter. The plane flies to the airport, lines up, lands and stops on the runway. If the airport is far away, press Enter again to go straight to the last kilometres. Any flying key gives you the controls back.
 
 ## How it plays
 

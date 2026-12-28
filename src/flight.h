@@ -9,6 +9,7 @@ struct Flyer {
     float speed, vy, throttle, thrust, gear, flaps, fan, steer, pull;
     float homeU, homeV, gone;    // where it stands at first, and how long it is still away after a crash
     bool air;
+    float reverse;               // 1: the engines push backwards
 };
 extern std::vector<Flyer> flyers;
 enum FlightEvent { F_NOTHING, F_LIFT, F_TOUCH, F_CRASH, F_WATER };
@@ -23,3 +24,17 @@ V3 flyerTurn(const Flyer &f, V3 v);   // from the plane's axes to the map's
 V3 flyerPoint(const Flyer &f, V3 p);  // p as in planes.h: from the ground under the nose
 void placeFlyer(const Flyer &f);      // the same as a matrix
 float liftOff(const Flyer &f);        // m/s at which it will fly
+
+// The guided landing: the plane flies itself to the runway of the airport and comes to a stop on it.
+struct Guide {
+    bool on;
+    int way;      // lands towards growing u (1) or falling u (-1) of the airfield
+    int phase;    // 0 on the way to the airport, 1 on the approach, 2 rolling out
+    float left;   // metres to the runway
+};
+extern Guide guide;
+bool onRunway(V3 p, float slack);      // is this place of the map the runway? slack: metres around it
+void guideStart(const Flyer &f);
+void guideSkip(Flyer &f);              // puts the plane right before the runway, lined up
+bool guideStep(Flyer &f, float &power, float &side, float &pull, bool &brake);  // moves the controls. False once it has stopped
+V3 guidePoint(int i);                  // the way in for the map: 0 far out, 1 where the wheels touch
