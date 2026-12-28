@@ -144,6 +144,7 @@ std::vector<V3> routeTo(V3 from, V3 to);
 // gps.cpp
 bool gpsLock(V3 click, float slack);  // slack: how exact the click is, in metres. False if no street leads there
 void gpsOff();
+void landPlane();  // the guided landing, and the second time straight to the runway
 void gpsUpdate(float dt);
 void gpsShift(V3 d);
 std::vector<V3> gpsLine();  // what is left of the way

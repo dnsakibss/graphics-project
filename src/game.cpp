@@ -2310,6 +2310,7 @@ static void leavePlane() {
     p.vx = p.vz = p.vy = 0;
     p.yaw = G.camYaw = f.yaw;
     f.throttle = 0;
+    guide.on = false;
     G.fly = -1;
 }
 static void boardPlane(int i) {
@@ -2324,7 +2325,24 @@ static void flyPlane(const Input &in, float dt) {
     Player &p = G.pl;
     Flyer &f = flyers[G.fly];
     float hit = 0;
-    int e = flightStep(f, in.fwd, in.side, in.pull, in.hand, dt, hit);
+    float power = in.fwd, side = in.side, pull = in.pull;
+    bool brake = in.hand;
+    static bool held = true;  // a key that is still down from before does not end the guided landing
+    bool any = power != 0 || side != 0 || pull != 0 || brake;
+    if (!guide.on)
+        held = true;
+    else if (any && !held) {
+        guide.on = false;
+        notify("You have the controls");
+    } else {
+        held = held && any;
+        if (!guideStep(f, power, side, pull, brake)) {
+            notify("Landed at Hazrat Shahjalal International Airport");
+            power = side = pull = 0;
+            held = true;
+        }
+    }
+    int e = flightStep(f, power, side, pull, brake, dt, hit);
     p.x = f.p.x;
     p.y = f.p.y;
     p.z = f.p.z;
@@ -2359,10 +2377,28 @@ static void flyPlane(const Input &in, float dt) {
         G.pl.hurtAgo = 0;
         return;
     }
-    if (!f.air && f.speed < 1.5f) {
+    if (!f.air && std::fabs(f.speed) < 1.5f) {
         G.prompt = "E   leave the plane";
         if (in.use && !prevIn.use) leavePlane();
     }
+}
+// Picked on the map or with Enter: the plane takes itself to the runway. The second time it is put right before it.
+void landPlane() {
+    if (G.fly < 0 || !airfield.on || G.mode != M_PLAY) return;
+    Flyer &f = flyers[G.fly];
+    if (!f.air) {
+        notify(guide.on ? "Already on the ground" : "Take off first, then pick the runway to land");
+        return;
+    }
+    if (!guide.on) {
+        gpsOff();
+        guideStart(f);
+        notify("The plane flies itself to the runway. Any flying key gives you the controls back");
+        return;
+    }
+    if (guide.phase == 1 && guide.left < 4500) return;
+    guideSkip(f);
+    notify("Lined up with the runway");
 }
 // Puts the player, and the car they sit in, on the street at one of the places of the spawn menu.
 void goToPlace(int i) {

@@ -247,7 +247,7 @@ static void controls(float x, float y, float s) {
                                  {"1 to 6, or wheel", "Choose a weapon"},
                                  {"X", "Reload"},
                                  {"H", "Horn"},
-                                 {"M", "Map, zoom and GPS"},
+                                 {"M", "Map, zoom, GPS and landing a plane"},
                                  {"J", "Go to a place in the city"},
                                  {"V", "Camera: third or first person"},
                                  {"R / U", "Radio / sound on or off"},
@@ -426,20 +426,75 @@ int mapButtonAt(float x, float y, int w, int h) {
         if (x > w / u - 24 - MB && x < w / u - 24 && y > mapButtonY(i, h / u) && y < mapButtonY(i, h / u) + MB) return i;
     return -1;
 }
-void mapPick(float x, float y, int w, int h) {
+bool mapPick(float x, float y, int w, int h) {
     float u = hudUnit(w, h), k = mapUnits(h, u);
     V3 p = mapPoint(x, y, w, h);
+    if (G.fly >= 0 && onRunway(p, std::max(60.f, 16 / k))) {
+        return true;
+    }
     if (G.gps.on) {  // on the pin, from its point to its round head
         float dx = (p.x - G.gps.pos.x) * k, dy = (p.z - G.gps.pos.z) * k;
         if (std::fabs(dx) < 20 && dy > -18 && dy < 42) {
             gpsOff();
-            return;
+            return false;
         }
     }
     if (!gpsLock(p, 16 / k)) {
         G.note = "No street leads there";
         G.noteTime = 3;
     }
+    return false;
+}
+static void distText(char *b, size_t n, float m) {
+    if (m < 995)
+        std::snprintf(b, n, "%d m", (int)(m < 100 ? m / 10 + .5f : m / 50 + .5f) * (m < 100 ? 10 : 50));
+    else
+        std::snprintf(b, n, "%.1f km", m / 1000);
+}
+static const float LB_W = 330, LB_H = 42, LB_Y = 44;
+static bool canLand() { return G.fly >= 0 && airfield.on && flyers[G.fly].air && !(guide.on && guide.left < 4500); }
+bool landButtonAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h);
+    return canLand() && std::fabs(x / u - w / u / 2) < LB_W / 2 && (h - y) / u > LB_Y && (h - y) / u < LB_Y + LB_H;
+}
+static void landingMap(float midX, float midZ, float k, float W, float H) {  // the runway, and the way in
+    auto put = [&](V3 p) { return V3(W / 2 + (midX - p.x) * k, H / 2 + (p.z - midZ) * k, 0); };
+    auto line = [&](V3 a, V3 b, float w, V3 c) {
+        glLineWidth(w * hudScale);
+        col(c);
+        glBegin(GL_LINES);
+        glVertex2f(a.x, a.y);
+        glVertex2f(b.x, b.y);
+        glEnd();
+    };
+    V3 a = put(airfield.at(-1600, 0)), b = put(airfield.at(1600, 0));
+    line(a, b, 7, VIOLET);
+    line(a, b, 3, CREAM);
+    if (guide.on) {
+        V3 p = put(V3(G.pl.x, 0, G.pl.z)), q = put(guidePoint(0)), r = put(guidePoint(1));
+        if (guide.phase == 0) line(p, q, 3, VIOLET);
+        line(guide.phase == 0 ? q : p, r, 3, VIOLET);
+    }
+    if (!canLand()) return;
+    V3 m = (a + b) * .5f;
+    const char *s = guide.on ? "Landing here" : "Runway: double-click to land";
+    float tw = textW(s, 12) / 2 + 6;
+    rect(m.x - tw, m.y + 14, tw * 2, 20, V3(.30f, .16f, .50f), .92f);
+    text(m.x, m.y + 19, 12, s, CREAM, 1, 1);
+    rect(W / 2 - LB_W / 2, LB_Y, LB_W, LB_H, V3(.42f, .22f, .70f), .96f);
+    text(W / 2, LB_Y + 15, 15, guide.on ? "Go straight to the runway (Enter)" : "Land at the airport (Enter)", CREAM, 1, 1);
+}
+static void landingPanel(float x, float y) {
+    static const char *const SAY[] = {"Flying to the airport", "On the approach", "Rolling out"};
+    char d[32];
+    distText(d, sizeof d, guide.left);
+    std::string to = std::string("Runway, ") + d + (guide.left > 4500 ? "   Enter: go there now" : "");
+    float w = std::max(236.f, 28 + textW(to.c_str(), 11));
+    rect(x, y, w, 70, V3(.05f, .06f, .10f), .78f);
+    rect(x, y, 4, 70, VIOLET, 1);
+    text(x + 18, y + 47, 15, SAY[guide.phase], CREAM);
+    text(x + 18, y + 29, 11, guide.phase == 2 ? "Dhaka airport" : to.c_str(), VIOLET);
+    text(x + 18, y + 11, 11, "Steer to take the controls back", CREAM);
 }
 static void mapButtons(float W, float H) {
     for (int i = 0; i < 3; i++) {
@@ -449,12 +504,6 @@ static void mapButtons(float W, float H) {
         if (!i) rect(cx - 1.8f, cy - 10, 3.6f, 20, CREAM, 1);
         if (i == 2) arrow(cx, cy, 0, 9);
     }
-}
-static void distText(char *b, size_t n, float m) {
-    if (m < 995)
-        std::snprintf(b, n, "%d m", (int)(m < 100 ? m / 10 + .5f : m / 50 + .5f) * (m < 100 ? 10 : 50));
-    else
-        std::snprintf(b, n, "%.1f km", m / 1000);
 }
 static void turnSign(float x, float y, int t) {  // an arrow of about 40 by 40 units
     std::vector<V3> p;
@@ -657,6 +706,7 @@ void drawHud(int w, int h, bool bigMap) {
                 }
             text(40, 66, 9, "Map data: OpenStreetMap contributors, Overture Maps Foundation", CREAM);
         }
+        if (G.fly >= 0 && airfield.on) landingMap(midX, midZ, k / z, W, H);
         if (G.gps.on)  // over the names
             pin(W / 2 + (midX - G.gps.pos.x) * k / z, H / 2 + (G.gps.pos.z - midZ) * k / z, 1.8f * k);
         rect(24, H - (G.gps.on ? 330 : 256), 300, G.gps.on ? 330 : 256, V3(.05f, .08f, .10f), .78f);
@@ -694,7 +744,10 @@ void drawHud(int w, int h, bool bigMap) {
     miniMap(124, 136, 96);
     gunReadout(W);
     if (*streetName()) text(28, 246, 14, streetName(), CREAM);
-    if (G.gps.on) gpsPanel(28, 272);
+    if (G.fly >= 0 && guide.on)
+        landingPanel(28, 272);
+    else if (G.gps.on)
+        gpsPanel(28, 272);
     meter(28, 20, 92, G.pl.health / 100, V3(.42f, .85f, .48f));
     meter(128, 20, 92, G.pl.energy / 100, TEAL);
     std::snprintf(b, sizeof b, "$%d", G.pl.cash);
@@ -747,17 +800,18 @@ void drawHud(int w, int h, bool bigMap) {
         float x = W - 104, y = 96, high = f.p.y - groundH(f.p.x, f.p.z, f.p.y);
         disc(x, y, 76, V3(.04f, .06f, .08f), .5f);
         arc(x, y, 64, PI * 1.25f, -PI * .25f, 6, V3(.3f, .34f, .38f), .8f);
-        arc(x, y, 64, PI * 1.25f, PI * 1.25f - PI * 1.5f * clampf(f.speed / 185, 0, 1), 6, f.air || f.speed < liftOff(f) ? AMBER : TEAL, 1);
-        std::snprintf(b, sizeof b, "%d", (int)(f.speed * 3.6f));
+        arc(x, y, 64, PI * 1.25f, PI * 1.25f - PI * 1.5f * clampf(std::fabs(f.speed) / 185, 0, 1), 6, f.air || f.speed < liftOff(f) ? AMBER : TEAL, 1);
+        std::snprintf(b, sizeof b, "%d", (int)(std::fabs(f.speed) * 3.6f));
         text(x, y - 10, 34, b, CREAM, 1, 1);
         text(x, y - 32, 12, "km/h", CREAM, 1, 1);
         std::snprintf(b, sizeof b, "%d m high", (int)high);
         text(x, y + 88, 15, b, CREAM, 1, 1);
-        text(x, y - 58, 11, "power", CREAM, .8f, 1);
-        meter(x - 36, y - 68, 72, f.throttle, AMBER);
-        const char *tip = !f.air ? f.speed < liftOff(f) * .3f ? "W power     A D steer     S or Space brake" : f.speed < liftOff(f) ? "Keep it straight" : "Down arrow: pull the nose up"
-                                 : f.speed < liftOff(f) * .86f ? "Too slow: W for power, and let the nose down" : high < 150 && f.vy < 0 ? "Wings level, sink slowly, nose a little up" : "Arrows: nose up or down     A D turn     W S power";
-        text(W / 2, 40, 14, tip, CREAM, .85f, 1);
+        bool back = f.reverse > .1f;
+        text(x, y - 58, 11, back ? "reverse" : "power", back ? CORAL : CREAM, .9f, 1);
+        meter(x - 36, y - 68, 72, back ? f.reverse : f.throttle, back ? CORAL : AMBER);
+        const char *tip = !f.air ? f.speed < -.2f ? "Backing up     A D steer     W or Space stop" : f.speed < liftOff(f) * .3f ? "W power     A D steer     S brake, then reverse     Space brake" : f.speed < liftOff(f) ? "Keep it straight" : "Down arrow: pull the nose up"
+                                 : f.speed < liftOff(f) * .86f ? "Too slow: W for power, and let the nose down" : high < 150 && f.vy < 0 ? "Wings level, sink slowly, nose a little up" : "Arrows: nose up or down     A D turn     W S power     Enter or M: land";
+        if (!guide.on) text(W / 2, 40, 14, tip, CREAM, .85f, 1);
     } else if (G.pl.gun) {
         if (!scope) gunCross(W / 2, H / 2);
     } else {
