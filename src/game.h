@@ -25,6 +25,7 @@ struct Car {
     float pass = 0, passT = 0;           // how far it has pulled out to overtake
        // streets ahead in a real city, the first is the current one
     std::string plate;
+    int lights = 0;                      // headlights: 0 by themselves after dark, 1 on, 2 off
     int blink = 0;                       // indicators: 1 left, -1 right
     float blinkHold = 0, steerFor = 0;
     float stuck = 0, reverse = 0, blocked = 0, honk = 0, wait = 0, cruise = 12;
@@ -71,6 +72,9 @@ struct Player {
     int gun = G_STUNNER, mag[G_KINDS] = {}, ammo[G_KINDS] = {};
     bool own[G_KINDS] = {true};
     float gunWait = 0, reload = 0, firedAgo = 99;
+    bool climb = false;                 // on a wall
+    float mantle = 0, wallTop = 0;      // mantle: 0 to 1 while getting over the edge at the top
+    V3 wall, ledge;                     // which way the wall looks, and where the last pull began
 };
 enum Mode { M_TITLE, M_PLAY, M_PAUSE, M_CAUGHT, M_DOWN };
 struct Objective {

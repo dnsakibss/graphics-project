@@ -130,6 +130,40 @@ bool pushOut(float &x, float &z, float r, float y, V3 *n) {
             }
     return cityOn && cityEdges(x, z, r, y, n) ? true : hit;
 }
+bool wallNear(float x, float z, float r, float y, V3 &n, float &gap, float &top) {
+    bool found = false;
+    for (int i = cellX(x - r), i1 = cellX(x + r); i <= i1; i++)
+        for (int j = cellZ(z - r), j1 = cellZ(z + r); j <= j1; j++)
+            for (int id : grid[j * gridW + i]) {
+                const Box3 &b = solids[id];
+                if (y >= b.y1) continue;
+                float dx = x - (b.x0 + b.x1) / 2, dz = z - (b.z0 + b.z1) / 2, hx = (b.x1 - b.x0) / 2, hz = (b.z1 - b.z0) / 2, lx = dx * b.cs + dz * b.sn, lz = dz * b.cs - dx * b.sn;
+                float ox = std::fabs(lx) - hx, oz = std::fabs(lz) - hz;
+                V3 m;
+                if (ox > 0 && ox < r && oz < -.18f && hz > .5f)  // in front of a side, not at a corner
+                    m = V3(lx < 0 ? -1.f : 1.f, 0, 0);
+                else if (oz > 0 && oz < r && ox < -.18f && hx > .5f)
+                    m = V3(0, 0, lz < 0 ? -1.f : 1.f);
+                else
+                    continue;
+                r = gap = std::max(ox, oz);
+                n = V3(m.x * b.cs - m.z * b.sn, 0, m.x * b.sn + m.z * b.cs);
+                top = b.y1;
+                found = true;
+            }
+    return found;
+}
+float roofUnder(float x, float z, float y) {
+    float best = 0;
+    if (x < gridX || z < gridZ || x >= gridX + gridW * gridS || z >= gridZ + gridH * gridS) return 0;
+    for (int id : grid[cellZ(z) * gridW + cellX(x)]) {
+        const Box3 &b = solids[id];
+        float dx = x - (b.x0 + b.x1) / 2, dz = z - (b.z0 + b.z1) / 2, hx = (b.x1 - b.x0) / 2, hz = (b.z1 - b.z0) / 2;
+        if (std::min(hx, hz) < .5f || b.y1 > y + .6f || b.y1 < best) continue;
+        if (std::fabs(dx * b.cs + dz * b.sn) < hx + .1f && std::fabs(dz * b.cs - dx * b.sn) < hz + .1f) best = b.y1;
+    }
+    return best;
+}
 bool insideBuilding(float x, float y, float z) {
     if (x < gridX || z < gridZ || x >= gridX + gridW * gridS || z >= gridZ + gridH * gridS) return false;
     for (int id : grid[cellZ(z) * gridW + cellX(x)]) {

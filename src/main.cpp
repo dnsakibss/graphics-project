@@ -291,7 +291,9 @@ static void updateCamera(float dt) {
             haveCam = true;
         }
         view.eye = focus - view.fwd * camDist;
-        view.eye.y = std::max(view.eye.y, (cityOn ? groundH(view.eye.x, view.eye.z, view.eye.y) : 0) + .45f);
+        float roof = cityOn ? carParkCeiling(view.eye.x, view.eye.z, p.y + 1) : 1e9f;
+        view.eye.y = std::min(view.eye.y, roof - .25f);
+        view.eye.y = std::max(view.eye.y, (cityOn ? groundH(view.eye.x, view.eye.z, view.eye.y - (roof < 1e8f ? .6f : 0)) : 0) + .45f);
         if (G.shake > 0)
             view.eye =
                 view.eye + V3(std::sin(G.time * 71), std::sin(G.time * 83), std::cos(G.time * 67)) * (G.shake * .16f);
@@ -680,11 +682,14 @@ static float beamShare(const Car &c) {  // in a queue the beams overlap, so each
     V3 f = fwdOf(c.yaw);
     float x = c.x + f.x * 14, z = c.z + f.z * 14, sum = 1;
     for (const Car &o : G.cars) {
-        if (&o == &c || !o.active || std::fabs(o.x - c.x) > 60 || std::fabs(o.z - c.z) > 60 || !lampsOn(o)) continue;
+        if (&o == &c || !o.active || std::fabs(o.x - c.x) > 60 || std::fabs(o.z - c.z) > 60 || !headsOn(o)) continue;
         V3 g = fwdOf(o.yaw);
         sum += .75f * clampf(1.6f - dist2d(x, z, o.x + g.x * 14, o.z + g.z * 14) / 16, 0, 1);
     }
     return 1 / sum;
+}
+static bool headlightsShow(const Light &L) {  // after dark, or by day when the player has switched them on
+    return L.night > .1f || (G.pl.car >= 0 && G.cars[G.pl.car].lights == 1);
 }
 static void drawGroundLight(const Light &L) {
     float black[4] = {0, 0, 0, 1}, fog[4];
@@ -699,7 +704,7 @@ static void drawGroundLight(const Light &L) {
         if (!c.active || !visible(view, c.x, c.z, 20) || dist2d(c.x, c.z, view.eye.x, view.eye.z) > 260) continue;
         V3 f = fwdOf(c.yaw), o(c.x, 0, c.z);
         if (c.occupied && c.health > 0 && c.stall <= 0 && c.y < 1) {
-            if (L.night > .1f) {
+            if (L.night > .1f && (headsOn(c) || c.brakeLight)) {
                 float back = c.brakeLight ? .55f : .22f;
                 glColor4f(1, .12f, .08f, back * L.night * k);
                 groundGlow(o - f * (SPEC[c.type].halfL - .3f), f * -1, c.brakeLight ? 5.f : 3.5f, 2.f);
@@ -714,10 +719,10 @@ static void drawGroundLight(const Light &L) {
         }
     }
     glEnd();
-    if (L.night > .1f)
+    if (headlightsShow(L))
         for (const Car &c : G.cars)
-            if (c.active && lampsOn(c) && c.y < .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 260)
-                drawBeam(c, L.night * beamShare(c) * (quality == Q_CLASSIC ? .50f : .14f), .15f);
+            if (c.active && headPower(c, L.night) > .1f && c.y < .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 260)
+                drawBeam(c, headPower(c, L.night) * beamShare(c) * (quality == Q_CLASSIC ? .50f : c.ai == AI_PLAYER ? .32f : .14f), .15f);
     useTex(tex[T_GLOW]);
     if (G.goal.on && G.mode == M_PLAY && G.goal.targetCar < 0) {
         float r = 4.2f + .3f * std::sin(G.time * 4);
@@ -777,10 +782,10 @@ static void drawTransparent(const Light &L) {
         }
     }
     glEnd();
-    if (L.night > .1f)  // on flyovers the light has to follow the deck
+    if (headlightsShow(L))  // on flyovers the light has to follow the deck
         for (const Car &c : G.cars)
-            if (c.active && lampsOn(c) && c.y >= .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 160)
-                drawBeam(c, L.night * beamShare(c) * (quality == Q_CLASSIC ? .50f : .06f), .10f);
+            if (c.active && headPower(c, L.night) > .1f && c.y >= .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 160)
+                drawBeam(c, headPower(c, L.night) * beamShare(c) * (quality == Q_CLASSIC ? .50f : .06f), .10f);
     useTex(0);
     if (G.goal.on && G.mode == M_PLAY) beam(G.goal.pos, G.goal.targetCar >= 0 ? 2.4f : 0, V3(1, .66f, .2f));
     if (G.gps.on && G.mode == M_PLAY) beam(G.gps.pos, G.gps.pos.y, V3(.62f, .32f, 1));
@@ -927,8 +932,8 @@ static void queueLights(const Light &L) {
             if (!c.active || !c.occupied || c.health <= 0 || c.stall > 0) continue;
             if (dist2d(c.x, c.z, view.eye.x, view.eye.z) > 70) continue;
             V3 f = fwdOf(c.yaw);
-            pointLight(V3(c.x + f.x * 5, c.y + 1.f, c.z + f.z * 5), 10, V3(1, .93f, .80f), .42f * L.night);
-            pointLight(V3(c.x + f.x * 11, c.y + 1.3f, c.z + f.z * 11), 15, V3(1, .93f, .80f), .50f * L.night);
+            if (headsOn(c)) pointLight(V3(c.x + f.x * 5, c.y + 1.f, c.z + f.z * 5), 10, V3(1, .93f, .80f), .42f * headPower(c, L.night));
+            if (headsOn(c)) pointLight(V3(c.x + f.x * 11, c.y + 1.3f, c.z + f.z * 11), 15, V3(1, .93f, .80f), .50f * headPower(c, L.night));
             if (c.brakeLight) pointLight(V3(c.x - f.x * 3.2f, c.y + .8f, c.z - f.z * 3.2f), 6, V3(1, .10f, .06f), .22f * L.night);
         }
     }
@@ -940,10 +945,12 @@ static void queueLights(const Light &L) {
             }
 }
 static void shineAhead(const Light &L) {  // the player's headlights on people, cars and trees in the classic look
-    if (G.pl.car < 0 || L.night < .1f || !lampsOn(G.cars[G.pl.car])) return;
+    if (G.pl.car < 0) return;
     const Car &c = G.cars[G.pl.car];
+    float power = headPower(c, L.night);
+    if (power < .1f) return;
     V3 f = fwdOf(c.yaw), p = V3(c.x, c.y + .8f, c.z) + f * (SPEC[c.type].halfL + .3f);
-    float pos[4] = {p.x, p.y, p.z, 1}, dir[3] = {f.x, -.02f, f.z}, k = 1.5f * L.night, dif[4] = {k, k * .95f, k * .82f, 1};
+    float pos[4] = {p.x, p.y, p.z, 1}, dir[3] = {f.x, -.02f, f.z}, k = 1.5f * power, dif[4] = {k, k * .95f, k * .82f, 1};
     glLightfv(GL_LIGHT1, GL_POSITION, pos);
     glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, dir);
     glLightfv(GL_LIGHT1, GL_DIFFUSE, dif);
@@ -1373,6 +1380,22 @@ static void keyDown(unsigned char k, int, int) {
         G.noteTime = 3;
     }
     if (k == 13 && G.fly >= 0) landNow();
+    if (k == 'k' && G.pl.car >= 0 && G.mode == M_PLAY) {
+        Car &c = G.cars[G.pl.car];
+        if (c.type == C_RICKSHAW)
+            G.note = "A rickshaw has no headlights";
+        else {
+            bool on = c.lights == 1 || (!c.lights && lightNow().night > .1f);
+            c.lights = on ? 2 : 1;
+            G.note = on ? "Headlights off" : "Headlights on";
+            soundPlay(S_CLICK, .5f);
+        }
+        G.noteTime = 2;
+    }
+    if (k == 'n' && G.fly >= 0 && G.mode == M_PLAY) {
+        G.note = gearKey(flyers[G.fly]);
+        G.noteTime = 2.5f;
+    }
     if (k == 'v' && !bigMap) changeView();
     if (k == 'u') {
         soundMute(!soundMuted());
@@ -1902,6 +1925,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < secs * 60; i++) {
             if (s == "heat") G.heat = std::max(G.heat, 3.f);
             if (s == "run") keys['w'] = true, shiftHeld = true, keys[' '] = pick == 2 && i > secs * 60 - 18;
+            if (s == "climb") keys['w'] = true, keys[' '] = i == 40;
             if (s == "fly") flyTest(i, (int)pick, turn);
             if (s == "drive") keys['w'] = true, keys['a'] = turn > 1 && i > secs * 60 - 25;
             if (s == "aim") keys['w'] = pick < 2, keys['d'] = pick == 1, keys['f'] = i % 20 == 0;

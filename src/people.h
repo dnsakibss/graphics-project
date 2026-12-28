@@ -3,7 +3,7 @@
 #pragma once
 #include "gfx.h"
 
-enum Act { ACT_FREE, ACT_PHONE, ACT_SIT, ACT_PEDAL, ACT_DRIVE, ACT_RIDE };
+enum Act { ACT_FREE, ACT_PHONE, ACT_SIT, ACT_PEDAL, ACT_DRIVE, ACT_RIDE, ACT_CLIMB };
 struct Gait {  // how one person is moving right now
     float cycle = 0, speed = 0, clock = 0;  // place in the step cycle, metres per second, seconds alive
     float lean = 0, bank = 0;               // into a start or stop, and into a corner

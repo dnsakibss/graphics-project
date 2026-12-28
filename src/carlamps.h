@@ -8,4 +8,6 @@ void drawLampLight(const Car &c, float night);           // whatever is switched
 void drawLampHalos(const Car &c, float night, const View &v, float size, float power);  // needs glBegin(GL_QUADS)
 void drawBeam(const Car &c, float strength, float lift);                   // the light on the road
 void updateBlink(Car &c, float dt);
-bool lampsOn(const Car &c);
+bool lampsOn(const Car &c);   // someone is driving it
+bool headsOn(const Car &c);   // and has not switched the headlights off
+float headPower(const Car &c, float night);  // how strong the headlights look, also by day when switched on by hand

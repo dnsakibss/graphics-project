@@ -1,5 +1,6 @@
 // Everything drawn flat on the screen: map, meters, messages, title and pause screens.
 #include "hud.h"
+#include "airport.h"
 #include "city.h"
 #include "flight.h"
 static const V3 AMBER(1, .72f, .25f), TEAL(.30f, .85f, .82f), CREAM(.98f, .95f, .88f), CORAL(1, .42f, .32f), VIOLET(.74f, .46f, 1);
@@ -240,14 +241,14 @@ static void controls(float x, float y, float s) {
     static const char *K[][2] = {{"W A S D", "Walk, drive or fly (arrow keys fly too)"},
                                  {"Mouse", "Look around (arrow keys work too)"},
                                  {"Shift", "Sprint"},
-                                 {"Space", "Jump, or handbrake in a car"},
+                                 {"Space", "Jump, climb a wall, or handbrake"},
                                  {"E", "Enter or leave a car, bike or plane"},
                                  {"Left click or F", "Fire"},
                                  {"Right click or C", "Aim"},
                                  {"1 to 6, or wheel", "Choose a weapon"},
                                  {"X", "Reload"},
-                                 {"H", "Horn"},
-                                 {"M", "Map, zoom, GPS and landing a plane"},
+                                 {"H / K", "Horn / headlights on or off"},
+                                 {"M / N", "Map, GPS and landing / landing gear"},
                                  {"J", "Go to a place in the city"},
                                  {"V", "Camera: third or first person"},
                                  {"R / U", "Radio / sound on or off"},
@@ -698,6 +699,7 @@ void drawHud(int w, int h, bool bigMap) {
                 rect(sx - tw, sy - 4, tw * 2, 17, V3(.05f, .08f, .10f), .72f);
                 text(sx, sy, size, s, c, 1, 1);
             };
+            if (airfield.on && mvRange < 6000) name(carParkDoor().x, carParkDoor().z, "Car park entrance", AMBER, 10);
             for (const SpawnPlace &s : spawnPlaces) name(s.x, s.z, s.name.c_str(), AMBER, 10);
             for (size_t n = 1; n < best.size(); n++)
                 if (best[n] >= 0) {
@@ -806,11 +808,14 @@ void drawHud(int w, int h, bool bigMap) {
         text(x, y - 32, 12, "km/h", CREAM, 1, 1);
         std::snprintf(b, sizeof b, "%d m high", (int)high);
         text(x, y + 88, 15, b, CREAM, 1, 1);
+        bool low = f.air && high < 200 && f.vy < -1 && f.gear < .7f && f.gearSet < 0;
+        const char *wheels = low ? "GEAR IS UP: PRESS N" : f.gearSpeed ? "gear moving" : f.gear > .5f ? "gear down" : "gear up";
+        text(std::min(x, W - 24 - textW(wheels, low ? 15 : 12) / 2), y + 110, low ? 15 : 12, wheels, low ? (std::fmod(G.time, .6f) < .4f ? CORAL : CREAM) : f.gear > .97f ? TEAL : AMBER, 1, 1);
         bool back = f.reverse > .1f;
         text(x, y - 58, 11, back ? "reverse" : "power", back ? CORAL : CREAM, .9f, 1);
         meter(x - 36, y - 68, 72, back ? f.reverse : f.throttle, back ? CORAL : AMBER);
         const char *tip = !f.air ? f.speed < -.2f ? "Backing up     A D steer     W or Space stop" : f.speed < liftOff(f) * .3f ? "W power     A D steer     S brake, then reverse     Space brake" : f.speed < liftOff(f) ? "Keep it straight" : "Down arrow: pull the nose up"
-                                 : f.speed < liftOff(f) * .86f ? "Too slow: W for power, and let the nose down" : high < 150 && f.vy < 0 ? "Wings level, sink slowly, nose a little up" : "Arrows: nose up or down     A D turn     W S power     Enter or M: land";
+                                 : f.speed < liftOff(f) * .86f ? "Too slow: W for power, and let the nose down" : high < 150 && f.vy < 0 ? "Wings level, sink slowly, nose a little up" : "Arrows: nose up or down     A D turn     W S power     N gear     Enter or M: land";
         if (!guide.on) text(W / 2, 40, 14, tip, CREAM, .85f, 1);
     } else if (G.pl.gun) {
         if (!scope) gunCross(W / 2, H / 2);

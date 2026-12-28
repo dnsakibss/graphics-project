@@ -1,3 +1,4 @@
+#include "airport.h"
 #include "carlamps.h"
 #include "render.h"
 #include "game.h"
@@ -1514,6 +1515,7 @@ static void updateMission(float dt) {
 
 // ---------- player ----------
 static void leaveCar() {
+    G.pl.climb = false;
     soundPlay(S_DOOR);
     Player &p = G.pl;
     if (p.car < 0) return;
@@ -1538,6 +1540,7 @@ static void leaveCar() {
     p.car = -1;
 }
 static void takeCar(int i) {
+    G.cars[i].lights = 0;
     soundPlay(S_DOOR);
     Car &c = G.cars[i];
     bool hadDriver = c.occupied;
@@ -1592,6 +1595,7 @@ static void fallen(float dt) {
 static void knockPlayer(float vx, float vz, float up, float secs) {
     Player &p = G.pl;
     if (!havePeople() || p.car >= 0 || p.gait.down) return;
+    p.climb = false;
     fallGait(p.gait, p.look, V3(p.x, p.y + .12f, p.z), p.yaw, V3(vx, up, vz), rng.range(-2, 2));
     p.downFor = secs;
     p.vx = p.vz = p.vy = 0;
@@ -1992,6 +1996,77 @@ static void animatePlayer(float run, float faced, bool stand, float dt) {
 }
 static void flyPlane(const Input &in, float dt);
 static void boardPlane(int i);
+static float standH(float x, float z, float y) { return std::max(groundH(x, z, y), roofUnder(x, z, y)); }  // streets, and roofs that one can climb onto
+// Climbing: Space at a wall starts it. W and S go up and down, A and D sideways, Space lets go.
+static bool climbable(const Player &p, V3 to, float reach, V3 &n, float &gap, float &top) {
+    if (p.car >= 0 || airportGround(p.x, p.z, true) || !wallNear(p.x, p.z, reach, p.y + .3f, n, gap, top)) return false;
+    return top > p.y + 1.0f && dot(to, n) < -.5f;
+}
+static void climbing(const Input &in, float dt) {
+    Player &p = G.pl;
+    Gait &g = p.gait;
+    float was = p.y;
+    p.vx = p.vz = p.vy = p.aim = 0;
+    p.stride = 0;
+    p.yaw += wrapPi(std::atan2(-p.wall.x, -p.wall.z) - p.yaw) * std::min(1.f, 14 * dt);
+    moveGait(g, p.look, 0, dt);
+    g.air += (0 - g.air) * std::min(1.f, 12 * dt);
+    g.lean = g.bank = g.twist = g.aim = g.look = 0;
+    g.mine = G.firstPerson();
+    if (p.mantle > 0) {  // up, and then onto the roof
+        p.mantle = std::min(1.f, p.mantle + dt / .62f);
+        V3 q = p.ledge - p.wall * (1.08f * smooth(.40f, 1, p.mantle));
+        p.x = q.x;
+        p.z = q.z;
+        p.y = mix(p.ledge.y, p.wallTop + .02f, smooth(0, .62f, p.mantle));
+        g.act = p.mantle < .45f ? ACT_CLIMB : ACT_FREE;
+        g.land = p.mantle < .45f ? 0 : .55f;
+        if (p.mantle < 1) return;
+        p.climb = false;
+        p.mantle = 0;
+        return;
+    }
+    g.act = ACT_CLIMB;
+    V3 n;
+    float gap = 0, top = 0;
+    if (in.jump && !prevIn.jump) {  // pushes off
+        p.climb = false;
+        p.vx = p.wall.x * 3.6f;
+        p.vz = p.wall.z * 3.6f;
+        p.vy = 2.4f;
+        return;
+    }
+    float up = in.fwd * (in.sprint ? 3.3f : 2.1f) * dt, ox = p.x, oz = p.z;
+    V3 r = rightOf(std::atan2(-p.wall.x, -p.wall.z));
+    p.x += r.x * in.side * 1.5f * dt;
+    p.z += r.z * in.side * 1.5f * dt;
+    if (!wallNear(p.x, p.z, .75f, p.y + .3f, n, gap, top) || dot(n, p.wall) < .8f) {  // the end of the wall
+        p.x = ox;
+        p.z = oz;
+        if (!wallNear(p.x, p.z, .75f, p.y + .3f, n, gap, top)) {
+            p.climb = false;
+            return;
+        }
+    }
+    p.wall = n;
+    p.wallTop = top;
+    p.x += n.x * (.36f - gap);
+    p.z += n.z * (.36f - gap);
+    if (up > 0 && groundH(p.x, p.z, p.y + 2.2f) > p.y + 1) up = 0;  // a flyover above
+    p.y += up;
+    float gh = standH(p.x, p.z, p.y);
+    if (p.y <= gh) {
+        p.y = gh;
+        if (up < 0) p.climb = false;
+    }
+    float went = p.y - was + std::fabs(in.side) * 1.0f * dt, step = g.cycle;
+    g.cycle = std::fmod(g.cycle + went / 1.05f + 1, 1.f);
+    if (std::floor(step * 2) != std::floor(g.cycle * 2)) soundPlay(S_STEP, .28f);
+    if (up > 0 && p.y > top - 1.35f) {
+        p.mantle = .001f;
+        p.ledge = V3(p.x, p.y, p.z);
+    }
+}
 static void updatePlayer(const Input &in, float dt) {
     Player &p = G.pl;
     p.energy = std::min(100.f, p.energy + 14 * dt);
@@ -2008,6 +2083,10 @@ static void updatePlayer(const Input &in, float dt) {
     if (visitShop(use)) use = false;
     if (G.fly >= 0) {
         flyPlane(in, dt);
+        return;
+    }
+    if (p.climb) {
+        climbing(in, dt);
         return;
     }
     useGun(in, dt);
@@ -2075,7 +2154,7 @@ static void updatePlayer(const Input &in, float dt) {
     }
     V3 f = fwdOf(G.camYaw), r = rightOf(G.camYaw), mv = f * in.fwd + r * in.side;
     float m = len(mv), sp = 0, faced = p.yaw;
-    bool stand = p.y <= groundH(p.x, p.z, p.y) + .05f;
+    bool stand = p.y <= standH(p.x, p.z, p.y) + .05f;
     if (m > .1f && p.gait.up < .25f) {
         mv = mv * (1 / m);
         sp = in.sprint && p.aim <= 0 && p.reload <= 0 ? 7.2f : p.aim > 0 ? 2.2f : 3.4f;
@@ -2097,11 +2176,25 @@ static void updatePlayer(const Input &in, float dt) {
         p.yaw = wrapPi(p.yaw + clampf(wrapPi(std::atan2(mv.x, mv.z) - p.yaw) * 14, -11.f, 11.f) * dt);
     p.x += p.vx * dt;
     p.z += p.vz * dt;
-    float gh = groundH(p.x, p.z, p.y);
+    float gh = standH(p.x, p.z, p.y);
     if (gh > p.y + .7f) {
         p.x -= p.vx * dt;
         p.z -= p.vz * dt;
-        gh = groundH(p.x, p.z, p.y);
+        gh = standH(p.x, p.z, p.y);
+    }
+    V3 wn;
+    float wgap = 0, wtop = 0;
+    if (havePeople() && p.aim <= 0 && climbable(p, m > .1f ? mv : fwdOf(p.yaw), p.y > gh + .05f ? .75f : .95f, wn, wgap, wtop)) {
+        if (G.prompt.empty()) G.prompt = "Space   climb the wall";
+        if (in.jump && !prevIn.jump) {
+            p.climb = true;
+            p.mantle = 0;
+            p.wall = wn;
+            p.wallTop = wtop;
+            p.y += .05f;
+            notify("W and S climb, A and D move sideways, Space lets go");
+            return;
+        }
     }
     if (in.jump && !prevIn.jump && p.y <= gh + .05f) p.vy = 5.2f;
     p.vy -= 14 * dt;
@@ -2161,7 +2254,22 @@ static void updatePlayer(const Input &in, float dt) {
             return;
         }
     }
-    int k = nearestCar(2.6f);
+    int k = nearestCar(2.6f), type = 0;
+    V3 at, paint;
+    float yaw = 0;
+    if (k < 0 && carParkCar(V3(p.x, p.y, p.z), false, type, at, yaw, paint)) {  // one from the car park
+        if (G.prompt.empty()) G.prompt = std::string("E   take the ") + SPEC[type].name;
+        int c = use ? spawnCar(type, at.x, at.z, yaw, AI_PARKED) : -1;
+        if (c >= 0) {
+            carParkCar(V3(p.x, p.y, p.z), true, type, at, yaw, paint);
+            G.cars[c].y = at.y;
+            G.cars[c].paint = paint;
+            G.cars[c].keep = true;
+            takeCar(c);
+            G.prompt.clear();
+            return;
+        }
+    }
     if (k >= 0) {
         if (G.prompt.empty()) G.prompt = std::string("E   take the ") + SPEC[G.cars[k].type].name;
         if (use) {
@@ -2410,6 +2518,7 @@ void goToPlace(int i) {
         leavePlane();
         f.gone = .01f;  // and the plane is back on the apron
     }
+    p.climb = false;
     if (s.rank == 255) {  // beside the Dreamliner, on foot
         if (p.car >= 0) leaveCar();
         const Flyer &f = flyers[0];
@@ -2427,6 +2536,7 @@ void goToPlace(int i) {
     float at = 0;
     int e = nearRoad(s.x, s.z, s.name.find("Padma Bridge") == 0 ? 32.f : s.name == "Airport, Terminal 3" ? TERMINAL_DECK : s.name.find("Bridge") != std::string::npos ? 8.f : 0.f, &at, 0, s.rank);
     if (e < 0) return;
+    p.climb = false;
     Way w = wayOf(e * 2);
     at = clampf(at, std::min(3.f, w.len / 2), std::max(w.len - 3, w.len / 2));
     V3 q = wayPoint(e * 2, at, p.car >= 0 ? laneOffset(e * 2, 0) : (w.half + (w.e->deck ? -.7f : .8f)) * cityHand);

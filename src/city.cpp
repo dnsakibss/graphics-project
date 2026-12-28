@@ -1,3 +1,4 @@
+#include "airport.h"
 #include "city.h"
 #include <queue>
 bool cityOn = false;
@@ -752,6 +753,7 @@ float cityHeight(float x, float z, float y) {
         if (h > best && h <= y + 1.2f && dist2d(a.x + e.dx * t, a.z + e.dz * t, x, z) < e.half + .4f) best = h;
     }
     V3 at;
+    best = std::max(best, carParkHeight(x, z, y));
     if (y > TERMINAL_DECK - 1.2f && terminalDeck(x, z, 0, &at) && std::fabs(at.z - 1267) > 2.45f) best = std::max(best, TERMINAL_DECK);
     for (const Footbridge &b : footbridges) {
         if (y < -1 || std::fabs(b.a.x - x) + std::fabs(b.a.z - z) > 200) continue;
@@ -794,6 +796,7 @@ bool cityEdges(float &x, float &z, float r, float y, V3 *n) {
     }
     y -= .4f;  // callers ask at bumper height
     V3 at;
+    if (carParkEdges(x, z, r, y, n)) return true;
     if (y > TERMINAL_DECK - 1 && y < TERMINAL_DECK + 3 && terminalDeck(x, z, 0, &at)) {  // glass on one side, a railing on the others
         V3 to = at;
         to.z = clampf(at.z, 1240.4f + r, 1276.9f - r);
