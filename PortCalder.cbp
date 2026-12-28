@@ -72,6 +72,10 @@
 			<Option target="Win64" />
 			<Option target="Win32" />
 		</Unit>
+		<Unit filename="src/airport.cpp" />
+		<Unit filename="src/airport.h" />
+		<Unit filename="src/bikes.cpp" />
+		<Unit filename="src/bikes.h" />
 		<Unit filename="src/carlamps.cpp" />
 		<Unit filename="src/carlamps.h" />
 		<Unit filename="src/carmodel.cpp" />
@@ -82,6 +86,8 @@
 		<Unit filename="src/cockpit.h" />
 		<Unit filename="src/cityview.cpp" />
 		<Unit filename="src/common.h" />
+		<Unit filename="src/flight.cpp" />
+		<Unit filename="src/flight.h" />
 		<Unit filename="src/game.cpp" />
 		<Unit filename="src/game.h" />
 		<Unit filename="src/gfx.cpp" />
@@ -94,6 +100,8 @@
 		<Unit filename="src/main.cpp" />
 		<Unit filename="src/people.cpp" />
 		<Unit filename="src/people.h" />
+		<Unit filename="src/planes.cpp" />
+		<Unit filename="src/planes.h" />
 		<Unit filename="src/render.cpp" />
 		<Unit filename="src/render.h" />
 		<Unit filename="src/shaders.h" />

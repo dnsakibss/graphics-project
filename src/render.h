@@ -45,6 +45,7 @@ struct ScenePasses {  // what main.cpp draws for each pass
     void (*sky)(const Light &);
     void (*ground)(const View &, bool counting);
     void (*marks)(const Light &);  // flat things painted on the ground
+    void (*holes)(const View &);    // missing pieces of ground, depth only
     void (*solids)(const View &, Pass);
     void (*cabin)();  // what is right in front of the player's eyes, drawn first because it hides so much
     void (*behind)(bool on);  // looks out of the back for a moment, for the rear-view mirror

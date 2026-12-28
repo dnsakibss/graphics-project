@@ -15,7 +15,7 @@ struct RoadEdge {
     float half;
     int rank;  // 1 lane, 2 street, 3 avenue, 4 to 6 main roads
     bool oneway;
-    int deck, name;
+    int deck, name;  // deck: 1 on a bridge, 3 down in an underpass
     float len, dx, dz;
     bool bank;  // on an embankment or on the ramp to one: raised, with sloping sides instead of walls
 };
@@ -38,6 +38,7 @@ struct Divider {  // the strip between the two halves of a big road
     V3 a, b;
     float w;  // half its width
     bool deck;
+    int look;  // on 300 Feet Road: 1 the planted middle, 2 the paving beside the main road
 };
 struct Fill {  // a triangle of raised land between two raised streets
     V3 p[3];
@@ -57,14 +58,52 @@ struct SpawnPlace {
 extern std::vector<Divider> dividers;
 extern std::vector<Fill> fills;
 struct RailLine {
-    int kind;  // 0 metro, 1 the railway over the Padma
+    int kind;  // 0 metro, 1 the railway over the Padma, 2 tracks on the ground
     std::vector<V3> p;
 };
-extern std::vector<RailLine> railLines;  // all of them run above the ground
+extern std::vector<RailLine> railLines;
 extern std::vector<SpawnPlace> spawnPlaces;
 extern std::vector<std::pair<int, std::string>> towerNames;  // real names on buildings
 extern std::vector<float> realTrees;
 float walkway(const RoadEdge &e);  // width of the pavement or shoulder
+struct Cut {  // a piece of ground that is missing
+    int kind;           // 0 an underpass, 1 a canal
+    V3 l0, r0, l1, r1;  // its corners at the start and at the end, y is the bottom
+};
+struct CutSpot {  // a point beside or in a cut
+    const Cut *c;
+    float t, s, w, floor;  // along it from 0 to 1, metres from its left edge, its width there, its bottom
+    V3 side;               // from left to right
+};
+extern std::vector<Cut> cuts;
+bool cutNear(float x, float z, float r, CutSpot &q);  // the closest one within r metres
+inline bool overCut(float x, float z) {
+    CutSpot q;
+    return !cuts.empty() && cutNear(x, z, 0, q);
+}
+struct Footbridge {
+    V3 a, b;
+};
+extern std::vector<Footbridge> footbridges;
+struct Climb {  // a flight of stairs or the span of a footbridge: something people can walk up
+    V3 a, b;
+    float half;
+};
+Climb climbOf(const Footbridge &b, int part);  // 0 stairs at a, 1 the span, 2 stairs at b
+std::vector<V3> footbridgeLegs(const Footbridge &b);
+struct Paving {  // a triangle of the airport: 0 runway, 1 taxiway, 2 concrete apron, 3 white paint, 4 yellow paint
+    int kind;
+    float v[6];
+};
+extern std::vector<Paving> paving;
+struct Airfield {  // the airport is measured along its runway (u) and towards its terminals (v)
+    bool on;
+    V3 o, u, v;
+    V3 at(float a, float b, float y = 0) const { return V3(o.x + u.x * a + v.x * b, y, o.z + u.z * a + v.z * b); }
+};
+extern Airfield airfield;
+bool terminalDeck(float x, float z, float gap = 0, V3 *uv = 0);  // on the broad kerb before Terminal 3, one floor up
+const float TERMINAL_DECK = 6.74f;
 const float BANK_SLOPE = .65f;     // how steeply the side of an embankment falls
 extern bool cityOn;
 extern int cityHand;  // +1 drives on the left, -1 on the right
@@ -86,6 +125,7 @@ void cityClear();
 V3 cityPlace(const char *key);  // a stopping point at the kerb of the nearest street
 bool cityWater(float x, float z);
 float cityHeight(float x, float z, float y);
+bool cityBridge(float x, float z, float y);  // on a low bridge over an underpass or a canal
 bool cityEdges(float &x, float &z, float r, float y, V3 *n);  // map border and flyover walls
 // Metres to the nearest asphalt, negative on it. Flyovers and ramps count only where they are lower than top.
 float roadGap(float x, float z, float top = 0);
@@ -95,6 +135,7 @@ float roadsAround(float x, float z, float r);  // metres of street that cars use
 // Closest street to a point; y picks the level. Returns an edge number or -1, t is the distance along it.
 int nearRoad(float x, float z, float y, float *t = 0, float *side = 0, int minRank = 1, bool groundOnly = false);
 int nearWay(float x, float z, float y, float yaw);  // the same, but in the direction of travel
+int lanesOf(const RoadEdge &e);                    // of a one-way street
 float laneOffset(int d, int lane);                  // metres to the left of the centre line
 V3 wayPoint(int d, float t, float left);
 const char *streetAt(float x, float z, float y);
@@ -115,6 +156,8 @@ int citySignal(int d, float t);  // light at the end of a street: 0 green, 1 amb
 void cityBuildView();
 void cityDropView();
 void cityDrawGround(const View &v);
+void cityDrawHoles(const View &v);  // right after the ground, writes depth only
+extern bool floorImage;            // drawing what wet streets mirror, where nothing may lie below them
 void cityDrawBuildings(const View &v, float night);
 void cityDrawDetails(const View &v);
 void cityDrawSigns(const View &v, float night);

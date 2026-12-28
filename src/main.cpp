@@ -1,4 +1,7 @@
 // Port Calder: an original open-world driving game in C++ and GLUT.
+#include "airport.h"
+#include "bikes.h"
+#include "flight.h"
 #include "carlamps.h"
 #include "city.h"
 #include "cockpit.h"
@@ -26,9 +29,11 @@ static View view;
 static V3 camPos;
 static bool haveCam;
 static float airView = 0;  // only for test pictures from above
+static V3 airEye;
 static View rearLook;     // out of the back window
 static bool lookingBack;  // while the picture for the rear-view mirror is made
 static bool ownEyes() { return G.firstPerson() && airView <= 0; }
+static int insidePlane() { return G.fly >= 0 && ownEyes() ? G.fly : -1; }
 static bool inCabin() { return ownEyes() && G.pl.car >= 0; }
 
 static float greySky() {
@@ -67,14 +72,76 @@ static bool sunUp() {
 
 static float aimZoom = 0;
 static bool sunUp();
-static float restPitch(const Car &c) { return c.type == C_RICKSHAW ? .40f : c.type == C_CNG ? .24f : c.type == C_BUS ? .16f : .10f; }  // where the driver looks
-static V3 riderAt(const Car &c) { return c.type == C_CNG ? V3(0, .02f, .02f) : V3(0, .22f, .10f); }  // on the driver's seat of a CNG or a rickshaw
-static Gait riderGait(const Car &c) {
+static float restPitch(const Car &c) { return c.type == C_BIKE ? .34f : c.type == C_RBIKE ? .46f : c.type == C_RICKSHAW ? .40f : c.type == C_CNG ? .24f : c.type == C_BUS ? .16f : .10f; }  // where the driver looks
+static bool openRide(int t) { return t == C_CNG || t == C_RICKSHAW || isBike(t); }
+static float riderSize(int t) { return isBike(t) ? 1 : .86f; }
+static V3 riderAt(const Car &c) { return isBike(c.type) ? V3() : c.type == C_CNG ? V3(0, .02f, .02f) : V3(0, .22f, .10f); }  // on the driver's seat of a CNG or a rickshaw
+static Gait riderGait(const Car &c, bool pillion = false) {
     Gait g;
+    if (isBike(c.type)) {
+        g.act = ACT_RIDE;
+        g.clock = G.time * .5f + c.lane + pillion * 3;
+        g.seat = bikeSeat(c.type, pillion);
+        bikeHands(c.type, bikeSteer(c.steerNow, c.speed()), g.grip, g.pedals);
+        g.lean = pillion ? .16f : c.type == C_RBIKE ? .62f : .30f;
+        if (pillion) {  // holds on to the rider's sides
+            for (int k = 0; k < 2; k++) g.grip[k] = bikeSeat(c.type, false) + V3(k ? -.19f : .19f, .27f, .04f);
+            g.pedals = g.pedals + V3(-.02f, .10f, -.29f);
+        } else {
+            g.grips = true;
+            g.foot = 1 - smooth(.6f, 2.6f, c.speed());
+        }
+        return g;
+    }
     g.act = c.type == C_CNG ? ACT_DRIVE : ACT_PEDAL;
     g.clock = G.time + c.type;
     g.cycle = std::fmod(c.wheel * .8f / (2 * PI) + 10, 1.f);
     return g;
+}
+// The player's plane, from behind or from the captain's seat.
+static void planeView(float dt) {
+    const Flyer &f = flyers[G.fly];
+    const PlaneSpec &s = PLANE_SPECS[f.kind];
+    static float yaw = 0, side = 0;
+    static int was = -1;
+    if (!haveCam || was != G.fly) {
+        yaw = f.yaw;
+        side = 0;
+        G.camYaw = f.yaw;
+        G.camPitch = ownEyes() ? .13f : .12f;
+    }
+    was = G.fly;
+    haveCam = true;
+    side = wrapPi(G.camYaw - yaw);  // what the mouse added
+    if (lookIdle > 1.8f) {
+        side -= side * std::min(1.f, 2.2f * dt);
+        G.camPitch += ((ownEyes() ? .13f : .12f) - G.camPitch) * std::min(1.f, 1.6f * dt);
+    }
+    G.camPitch = clampf(G.camPitch, -.8f, 1.1f);
+    if (ownEyes()) {
+        side = clampf(side, -2.0f, 2.0f);
+        yaw = f.yaw;
+        float cp = std::cos(G.camPitch);
+        view.fwd = flyerTurn(f, V3(std::sin(side) * cp, -std::sin(G.camPitch), std::cos(side) * cp));
+        view.up = flyerTurn(f, V3(0, 1, 0));
+        view.eye = flyerPoint(f, planeSeat(f.kind));
+        fov += (64 - fov) * std::min(1.f, 4 * dt);
+        camDist = 1.2f;
+    } else {
+        yaw = wrapPi(yaw + wrapPi(f.yaw - yaw) * std::min(1.f, 2.6f * dt));
+        float a = yaw + side, b = G.camPitch - f.pitch * .55f, cp = std::cos(b);
+        view.fwd = V3(std::sin(a) * cp, -std::sin(b), std::cos(a) * cp);
+        V3 mid = flyerPoint(f, V3(0, s.belly + s.bodyH * .75f, -s.length * .48f));
+        camDist = s.length * (G.viewDrive == VIEW_FAR ? 1.75f : 1.12f);
+        view.eye = mid - view.fwd * camDist;
+        view.eye.y = std::max(view.eye.y, groundH(view.eye.x, view.eye.z, view.eye.y) + 1.2f);
+        view.fwd = norm(mid + V3(0, s.length * .05f, 0) - view.eye);
+        fov += (58 + f.speed * .05f - fov) * std::min(1.f, 4 * dt);
+    }
+    if (G.shake > 0) view.eye = view.eye + V3(std::sin(G.time * 71), std::sin(G.time * 83), std::cos(G.time * 67)) * (G.shake * .10f);
+    G.camYaw = wrapPi(yaw + side);
+    G.eye = view.eye;
+    G.ahead = view.fwd;
 }
 // Through the player's own eyes. In a car the view belongs to the car: it turns, tilts and leans with it.
 static void ownView(float dt) {
@@ -97,17 +164,18 @@ static void ownView(float dt) {
             side += (into - side) * std::min(1.f, 3.2f * dt);
             G.camPitch += (restPitch(c) - G.camPitch) * std::min(1.f, 2 * dt);
         }
-        bool open = c.type == C_RICKSHAW || !hasCabin(c.type);
+        bool open = c.type == C_RICKSHAW || isBike(c.type) || !hasCabin(c.type);
         side = clampf(side, open ? -2.8f : -2.3f, open ? 2.8f : 2.3f);
         G.camPitch = clampf(G.camPitch, -.70f, .85f);
         G.camYaw = wrapPi(c.yaw + side);
         lean += (clampf(side * .5f, -1, 1) - lean) * std::min(1.f, 10 * dt);  // looking round takes the shoulders along
         float cp = std::cos(G.camPitch), turn = clampf(std::fabs(side) - 1.5f, 0, .8f);
         V3 seat = driverEye(c.type);
-        if ((c.type == C_CNG || c.type == C_RICKSHAW) && havePeople()) seat = headOf(p.look, riderGait(c)) * .86f + riderAt(c) + V3(0, .02f, .05f);
+        if (openRide(c.type) && havePeople()) seat = headOf(p.look, riderGait(c)) * riderSize(c.type) + riderAt(c) + V3(0, .02f, isBike(c.type) ? .03f : .05f);
         V3 eye = seat + V3(lean * .05f + (side > 0 ? 1 : -1) * turn * .10f, 0, std::fabs(lean) * .04f);
         view.fwd = carTurn(c, V3(std::sin(side) * cp, -std::sin(G.camPitch), std::cos(side) * cp));
         view.up = carTurn(c, V3(0, 1, 0));
+        if (isBike(c.type)) view.up = norm(view.up + V3(0, 1.8f, 0));  // a rider keeps the head nearly level in a bend
         view.eye = carPoint(c, eye);
         rearLook = view;
         rearLook.eye = carPoint(c, V3(0, SPEC[c.type].height * .80f, -SPEC[c.type].halfL * .75f));
@@ -154,7 +222,7 @@ static void updateCamera(float dt) {
         Player &p = G.pl;
         bool drive = p.car >= 0;
         lookIdle += dt;
-        float ks = 2.0f * dt;
+        float ks = G.fly >= 0 ? 0 : 2.0f * dt;  // in a plane the arrow keys fly it
         if (special[GLUT_KEY_LEFT]) {
             G.camYaw += ks;
             lookIdle = 0;
@@ -185,15 +253,17 @@ static void updateCamera(float dt) {
                std::min(1.f, (drive ? 4 : 9) * dt);
         if (drive) {
             const Car &c = G.cars[p.car];
-            dist = (6.6f + SPEC[c.type].height * .5f) * (G.viewDrive == VIEW_FAR ? 1.65f : 1);
-            high = SPEC[c.type].height + (G.viewDrive == VIEW_FAR ? .9f : .35f);
+            dist = (isBike(c.type) ? 4.7f : 6.6f + SPEC[c.type].height * .5f) * (G.viewDrive == VIEW_FAR ? 1.65f : 1);
+            high = (isBike(c.type) ? 1.45f : SPEC[c.type].height) + (G.viewDrive == VIEW_FAR ? .9f : .35f);
             if (!ownEyes() && lookIdle > 1.4f && c.speed() > 2) {
                 float want = c.fwdSpeed() > -1 ? c.yaw : c.yaw + PI;
                 G.camYaw += wrapPi(want - G.camYaw) * std::min(1.f, 3.4f * dt);
                 G.camPitch += (.16f - G.camPitch) * std::min(1.f, 2 * dt);
             }
         }
-        if (ownEyes()) {
+        if (G.fly >= 0) {
+            planeView(dt);
+        } else if (ownEyes()) {
             ownView(dt);
             haveCam = true;
             camDist = 1.2f;
@@ -227,8 +297,8 @@ static void updateCamera(float dt) {
                 view.eye + V3(std::sin(G.time * 71), std::sin(G.time * 83), std::cos(G.time * 67)) * (G.shake * .16f);
         G.eye = view.eye;
         if (airView > 0) {
-            view.fwd = norm(fwdOf(G.camYaw) + V3(0, -.75f, 0));
-            view.eye = V3(G.pl.x, 0, G.pl.z) - view.fwd * (airView * 1.6f);
+            view.fwd = norm(fwdOf(G.camYaw) + V3(0, -std::tan(airView), 0));
+            view.eye = airEye - V3(originX, 0, originZ);
             G.eye = view.eye;
         }
         G.ahead = view.fwd;
@@ -236,9 +306,13 @@ static void updateCamera(float dt) {
     }
     view.right = norm(cross(view.fwd, view.up));
     view.up = cross(view.right, view.fwd);
-    float open = cityOn && mapZ1 - mapZ0 > 30000 ? 1 - smooth(-12500, -9500, view.eye.z + originZ) : 0;  // over the fields and the river one sees far
+    float open = cityOn && mapZ1 - mapZ0 > 30000 ? 1 - smooth(-12500, -9500, view.eye.z + originZ) : 0, field = airportOpen(view.eye.x, view.eye.z);  // over the fields and the river one sees far
     view.fogEnd = mix(cityOn ? mix(mix(720.f, 1500.f, open), 340.f, G.rain) : mix(1150.f, 430.f, G.rain), 105.f, G.fog);
-    view.fogStart = mix(mix(140.f, 20.f, G.rain), -12.f, G.fog);
+    view.fogEnd = mix(view.fogEnd, std::max(view.fogEnd, mix(2300.f, 340.f, G.rain) * (1 - G.fog)), field);
+    float up = cityOn ? smooth(35, 260, view.eye.y) : 0;  // from the air one sees far too
+    view.fogEnd = mix(view.fogEnd, std::max(view.fogEnd, mix(2500.f, 700.f, G.rain) * (1 - .8f * G.fog)), up);
+    field = std::max(field, up);
+    view.fogStart = mix(mix(mix(140.f, 420.f, field), 20.f, G.rain), -12.f, G.fog);
     rearLook.fogEnd = std::min(view.fogEnd, 260.f);
     rearLook.fogStart = std::min(view.fogStart, 60.f);
 }
@@ -249,8 +323,8 @@ static void drawSky(const Light &L) {
     fx(1, false);
     useTex(0);
     glPushMatrix();
-    glTranslatef(view.eye.x, 0, view.eye.z);
-    static const float hs[6] = {-60, 0, 130, 420, 1000, 1700}, ms[6] = {0, 0, .28f, .62f, .9f, 1};
+    glTranslatef(view.eye.x, std::max(0.f, view.eye.y - 45), view.eye.z);
+    const float hs[6] = {view.eye.y > 45 ? -1500.f : -60.f, 0, 130, 420, 1000, 1700}, ms[6] = {0, 0, .28f, .62f, .9f, 1};
     V3 sd = L.dir;
     for (int j = 0; j < 5; j++) {
         glBegin(GL_QUAD_STRIP);
@@ -324,7 +398,7 @@ static void drawSky(const Light &L) {
     glDisable(GL_BLEND);
 }
 static void placeCar(const Car &c) {
-    glTranslatef(c.x, c.y, c.z);
+    glTranslatef(c.x, c.y + (c.lying != 0 ? .17f * std::fabs(std::sin(c.roll)) : 0), c.z);
     glRotatef(deg(c.yaw), 0, 1, 0);
     glRotatef(deg(c.pitch), 1, 0, 0);
     glRotatef(deg(c.roll), 0, 0, 1);
@@ -351,6 +425,11 @@ static float engineRpm(const Car &c) {  // a gearbox: revs climb, then drop at e
     int gear = std::min((int)g, 4);
     return c.stall > 0 || c.health <= 0 ? 0 : clampf(.12f + (g - gear) * (gear ? .45f : .7f) + (gear ? .28f : 0) + .08f * throttle, 0, 1.1f);
 }
+static void helmetOn(const void *who, int pick, float d) {
+    static const V3 SHELL[] = {V3(.030f, .030f, .034f), V3(.60f, .04f, .04f), V3(.82f, .82f, .80f), V3(.030f, .030f, .034f), V3(.05f, .12f, .40f), V3(.85f, .55f, .04f), V3(.30f, .31f, .33f)};
+    V3 p, f, u;
+    if (headAt(who, p, f, u)) drawHelmet(p, f, u, SHELL[pick % 7], d < 60);
+}
 static GLuint classicRear = 0;  // the picture in the rear-view mirror when there are no shaders
 static void drawActors(Pass pass, const View &view) {
     bool shadow = pass == PASS_SHADOW;
@@ -366,25 +445,34 @@ static void drawActors(Pass pass, const View &view) {
         placeCar(c);
         V3 pc = c.health <= 0 ? V3(.10f, .10f, .10f) : c.paint;
         lit(true);
-        drawCarBody(c.type, pc, c.steerNow * .5f, c.wheel, shadow ? (own && modern && hasCarModel(c.type) ? -1 : 99) : pass == PASS_MIRROR ? d * 4 : d);
+        drawCarBody(c.type, pc, isBike(c.type) ? c.occupied ? bikeSteer(c.steerNow, c.speed()) : .45f : c.steerNow * .5f, c.wheel, shadow ? (own && modern && hasCarModel(c.type) ? -1 : 99) : pass == PASS_MIRROR ? d * 4 : d);
         if (!shadow && d < 34) drawPlates(c.type, c.plate, d);
         if (!shadow && d < 130) drawLampLight(c, lightNow().night);
-        if (c.type == C_RICKSHAW || c.type == C_CNG) {  // open vehicles show who is inside
+        if (openRide(c.type)) {  // open vehicles show who is inside
             bool cng = c.type == C_CNG;
             float turn = c.wheel * .8f;
             if (c.occupied && d < 110) {
                 glPushMatrix();
                 V3 at = riderAt(c);
                 glTranslatef(at.x, at.y, at.z);
-                glScalef(.86f, .86f, .86f);
+                float size = riderSize(c.type);
+                glScalef(size, size, size);
                 if (havePeople()) {
                     drawBody(c.ai == AI_PLAYER ? G.pl.look : c.driver, riderGait(c), V3(), 0, d, &c, shadow);
+                    if (isBike(c.type)) helmetOn(&c, c.ai == AI_PLAYER ? 0 : (int)(c.cruise * 1000), d);
                 } else if (cng)
                     drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, 0, 0, 0, true);
                 else
                     drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, turn, .75f, 0, false);
                 glPopMatrix();
-                if (c.ai != AI_PLAYER && c.lane != 3 && c.lane != 4) {  // a passenger on most of them
+                if (isBike(c.type)) {
+                    if (c.ai != AI_PLAYER && havePeople() && (int)(c.cruise * 1000) % 5 < 2) {  // two people on some of them
+                        Look l = c.driver;
+                        l.body = 1 + (l.body * 7 + c.lane + 3) % (peopleCount() - 1);
+                        drawBody(l, riderGait(c, true), V3(), 0, d, &c.driver, shadow);
+                        helmetOn(&c.driver, (int)(c.cruise * 1000) / 7, d);
+                    }
+                } else if (c.ai != AI_PLAYER && c.lane != 3 && c.lane != 4) {  // a passenger on most of them
                     glPushMatrix();
                     glTranslatef(c.lane % 2 ? .2f : -.2f, cng ? -.02f : .12f, cng ? -.86f : -.74f);
                     glScalef(.84f, .84f, .84f);
@@ -419,7 +507,7 @@ static void drawActors(Pass pass, const View &view) {
         drawPerson(p.look, p.phase, p.stride, 0, false);
         glPopMatrix();
     }
-    if (G.pl.car < 0 && G.mode != M_TITLE && (shadow || (ownEyes() ? pass == PASS_MIRROR : camDist > 1.1f))) {
+    if (G.pl.car < 0 && G.fly < 0 && G.mode != M_TITLE && (shadow || (ownEyes() ? pass == PASS_MIRROR : camDist > 1.1f))) {
         const Player &p = G.pl;
         if (havePeople()) {
             drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .12f, p.z), p.yaw, 0, &p, shadow);
@@ -433,9 +521,39 @@ static void drawActors(Pass pass, const View &view) {
         glPopMatrix();
     }
 }
+static void drawDeck() {  // the flight deck around the player
+    const Flyer &f = flyers[G.fly];
+    nearLens(true);
+    Light L = lightNow();
+    glPushMatrix();
+    placeFlyer(f);
+    V3 e = planeSeat(f.kind);
+    glTranslatef(e.x, e.y, e.z);
+    lit(true, mix(1.f, 5.f, L.night));
+    DeckView d = {f.speed, f.p.y - groundH(f.p.x, f.p.z, f.p.y), f.vy, f.yaw, f.pitch, f.roll, f.throttle, f.thrust, f.gear, f.flaps, f.steer, f.pull, L.night, e.x, liftOff(f)};
+    drawFlightDeck(d);
+    if (havePeople()) {
+        Gait b;
+        b.clock = G.time * .6f;
+        b.act = ACT_DRIVE;
+        V3 at = V3(0, 0, 0) - headOf(G.pl.look, b) - V3(0, .03f, .11f);
+        deckHands(d, b.grip, b.pedals);
+        b.pedals = b.pedals - at;
+        b.grips = true;
+        for (int k = 0; k < 2; k++) b.grip[k] = b.grip[k] - at;
+        drawBody(G.pl.look, b, at, 0, 0, &G.pl, false, true);
+    }
+    glPopMatrix();
+    lit(true);
+    nearLens(false);
+}
 // The car around the player, or the player's own arms and legs: closer than anything else in the picture.
 static void drawOwn() {
     if (!ownEyes() || G.mode == M_TITLE) return;
+    if (G.fly >= 0) {
+        drawDeck();
+        return;
+    }
     const Player &p = G.pl;
     glEnable(GL_DEPTH_TEST);
     glDepthMask(1);
@@ -444,7 +562,7 @@ static void drawOwn() {
     if (p.car < 0) {
         lit(true);
         bool scope = G.aiming && p.gun == G_MARKSMAN && p.gait.aim > .6f;
-        if (havePeople() && !scope) {
+        if (havePeople() && !scope && !p.gait.down && p.downFor <= 0 && p.gait.up <= .02f) {
             drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + .12f, p.z), p.yaw, 0, &p, false, true);
             drawHeld(p.gait, &p, V3(p.x, p.y + .12f, p.z), p.yaw, p.gun);
         }
@@ -467,7 +585,7 @@ static void drawOwn() {
     V3 paint = c.health <= 0 ? V3(.10f, .10f, .10f) : c.paint;
     bool roof = hasCarModel(c.type) || c.type == C_BUS;
     lit(true, roof ? dim * mix(1.f, 2.4f, L.night) : 1);
-    if (c.type != C_BUS) drawCarBody(c.type, paint, c.steerNow * .5f, c.wheel, -1);
+    if (c.type != C_BUS) drawCarBody(c.type, paint, isBike(c.type) ? bikeSteer(c.steerNow, c.speed()) : c.steerNow * .5f, c.wheel, -1);
     static float wiped = 0;
     if (G.rain > .05f || wiped > .06f) wiped = wipeAngle(G.time);
     Gauges g = {G.mode == M_PAUSE ? 0 : engineRpm(c), L.night, G.clock, modern ? rearPicture() : classicRear, wiped, G.rain > .05f};
@@ -476,11 +594,12 @@ static void drawOwn() {
         Gait b;
         b.clock = G.time * .6f;
         V3 eye = driverEye(c.type);
-        if (c.type == C_CNG || c.type == C_RICKSHAW) {  // as everyone else sees the driver
+        if (openRide(c.type)) {  // as everyone else sees the driver
             b = riderGait(c);
             V3 at = riderAt(c);
             glTranslatef(at.x, at.y, at.z);
-            glScalef(.86f, .86f, .86f);
+            float size = riderSize(c.type);
+            glScalef(size, size, size);
             drawBody(p.look, b, V3(), 0, 0, &c, false, true);
         } else if (hasCabin(c.type)) {
             b.act = ACT_DRIVE;
@@ -518,6 +637,7 @@ static void drawShadows(const Light &L) {
     glPushMatrix();
     glMultMatrixf(m);
     drawActors(PASS_SHADOW, view);
+    if (cityOn) airportDraw(view, 0, G.time, true);
     glPopMatrix();
     glColorMask(1, 1, 1, 1);
     glStencilFunc(GL_EQUAL, 1, 255);
@@ -695,7 +815,7 @@ static void drawTransparent(const Light &L) {
     fx(1, false);
     if (G.rain > .03f) {
         const Car *own = inCabin() && !lookingBack ? &G.cars[G.pl.car] : 0;
-        if (own && own->type == C_RICKSHAW) own = 0;
+        if (own && (own->type == C_RICKSHAW || isBike(own->type))) own = 0;
         if (own) {
             nearLens(true);
             useTex(tex[T_GLOW]);
@@ -744,7 +864,7 @@ static void drawContact() {  // the soft dark patch under every car, it keeps th
         if (!c.active || c.type == C_RICKSHAW || !visible(view, c.x, c.z, 4) || dist2d(c.x, c.z, view.eye.x, view.eye.z) > 140) continue;
         const CarSpec &s = SPEC[c.type];
         V3 f = fwdOf(c.yaw), r = rightOf(c.yaw), o(c.x, c.y + .025f, c.z);
-        float X[4] = {-s.halfW - .30f, -s.halfW * .72f, s.halfW * .72f, s.halfW + .30f},
+        float w = isBike(c.type) ? .12f : s.halfW, X[4] = {-w - .30f, -w * .72f, w * .72f, w + .30f},
               Z[4] = {-s.halfL - .30f, -s.halfL * .82f, s.halfL * .82f, s.halfL + .30f};
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++) {
@@ -760,9 +880,13 @@ static void drawContact() {  // the soft dark patch under every car, it keeps th
     glEnd();
 }
 static void passGround(const View &v, bool counting) {
+    if (v.eye.y < -.05f) return;  // down in an underpass all of it lies behind the walls
     drawSea(G.time);
     if (!counting) drawShallows();
     drawGround(v);
+}
+static void passHoles(const View &v) {
+    if (cityOn && v.eye.y > -.05f) cityDrawHoles(v);
 }
 static void passMarks(const Light &L) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -780,6 +904,7 @@ static void passSolids(const View &v, Pass pass) {
     drawDetails(v);
     lit(true);
     drawProps(v, G.time);
+    if (cityOn) airportDraw(v, lightNow().night, G.time, pass == PASS_SHADOW, pass == PASS_MAIN ? insidePlane() : -1);
     drawActors(pass, v);
 }
 static void passGlows(const Light &L) {
@@ -793,7 +918,10 @@ static void queueLights(const Light &L) {
         for (const Prop &p : lamps) {
             if (p.fall > 0 || dist2d(p.x, p.z, view.eye.x, view.eye.z) > 110) continue;
             V3 f = fwdOf(p.yaw);
-            pointLight(V3(p.x + f.x * 1.75f, p.y + 6.1f, p.z + f.z * 1.75f), 24, V3(1, .74f, .42f), 2.6f * L.night);
+            if (p.kind)
+                pointLight(V3(p.x, p.y + 8.6f, p.z), 34, V3(1, .88f, .68f), 4.4f * L.night);
+            else
+                pointLight(V3(p.x + f.x * 1.75f, p.y + 6.1f, p.z + f.z * 1.75f), 24, V3(1, .74f, .42f), 2.6f * L.night);
         }
         for (const Car &c : G.cars) {
             if (!c.active || !c.occupied || c.health <= 0 || c.stall > 0) continue;
@@ -853,7 +981,7 @@ static void queueMovers() {
         Near n = {d + 4, &p, V3(p.x, p.y + sole(), p.z), V3(.5f, 2, .5f), p.yaw};
         if (p.active && d < 25 && visible(view, p.x, p.z, 2)) all.push_back(n);
     }
-    if (G.pl.car < 0) {
+    if (G.pl.car < 0 && G.fly < 0) {
         Near n = {0, &G.pl, V3(G.pl.x, G.pl.y + .12f, G.pl.z), V3(.5f, 2, .5f), G.pl.yaw};
         all.push_back(n);
     }
@@ -882,7 +1010,7 @@ static void renderWorld() {
     if (quality != Q_CLASSIC) {
         queueLights(L);
         queueMovers();
-        ScenePasses p = {drawSky, passGround, passMarks, passSolids, drawOwn, lookBehind, passGlows};
+        ScenePasses p = {drawSky, passGround, passMarks, passHoles, passSolids, drawOwn, lookBehind, passGlows};
         renderModern(L, view, G.mode == M_TITLE ? 50 : fov, winW, winH, G.time, G.rain, p, hasMirror() ? &rearLook : 0);
         if (quality != Q_CLASSIC) return;
     }
@@ -945,7 +1073,8 @@ static void classicWorld(const Light &L, int w, int h, float angle, float wide) 
     glDepthMask(0);
     drawSea(G.time);
     glDepthMask(1);
-    drawGround(view);  // the ground is painted back to front, so markings never flicker
+    if (view.eye.y > -.05f) drawGround(view);  // the ground is painted back to front, so markings never flicker
+    if (cityOn && view.eye.y > -.05f) cityDrawHoles(view);
     glDisable(GL_LIGHTING);
     glDepthMask(0);
     glEnable(GL_BLEND);
@@ -960,6 +1089,7 @@ static void classicWorld(const Light &L, int w, int h, float angle, float wide) 
     drawBuildings(view, L.night);
     shineAhead(L);
     drawProps(view, G.time);
+    if (cityOn) airportDraw(view, L.night, G.time, false, insidePlane());
     drawActors(lookingBack ? PASS_MIRROR : PASS_MAIN, view);
     glDisable(GL_LIGHT1);
     if (!lookingBack) drawOwn();
@@ -993,6 +1123,12 @@ static void updateSound() {
     float edge = std::max(std::max(-p.x, p.x - CITY), std::max(-p.z, p.z - CITY));
     s.sea = cityOn ? 0 : smooth(-90, 55, edge);
     s.night = lightNow().night;
+    s.jet = cityOn ? airportNoise(p.x, p.z, s.jetPan) : 0;
+    if (G.fly >= 0) {
+        s.jet = std::max(s.jet, .16f + (ownEyes() ? .50f : .80f) * flyers[G.fly].thrust);
+        s.speed = flyers[G.fly].speed * .22f;
+        s.jetPan = 0;
+    }
     soundScene(s);
 }
 // Steps the graphics down once if the computer can't keep up. G changes it back.
@@ -1134,8 +1270,9 @@ static void chooseWeather(int kind) {
 }
 static void changeView() {  // V: on foot over the shoulder or own eyes; in a car near, far, or from the driver's seat
     static const char *const NAMES[] = {"Camera: third person", "Camera: third person, further away", "Camera: first person"};
-    int &v = G.pl.car >= 0 ? G.viewDrive : G.viewWalk;
-    v = G.pl.car >= 0 ? (v + 1) % 3 : VIEW_FIRST - v;
+    bool ride = G.pl.car >= 0 || G.fly >= 0;
+    int &v = ride ? G.viewDrive : G.viewWalk;
+    v = ride ? (v + 1) % 3 : VIEW_FIRST - v;
     haveCam = false;
     if (v != VIEW_FIRST) G.camPitch = .16f;
     G.note = NAMES[v];
@@ -1348,6 +1485,8 @@ static Input readInput() {
     Input in;
     in.fwd = (float)keys['w'] - keys['s'];
     in.side = (float)keys['d'] - keys['a'];
+    in.pull = (float)special[GLUT_KEY_DOWN] - special[GLUT_KEY_UP];
+    if (G.fly >= 0 && !in.side) in.side = (float)special[GLUT_KEY_RIGHT] - special[GLUT_KEY_LEFT];
     in.sprint = shiftHeld;
     in.hand = in.jump = keys[' '];
     in.use = keys['e'];
@@ -1362,6 +1501,7 @@ static void step(float dt) {
     if (G.mode == M_PAUSE || bigMap || placeMenu >= 0) return;
     Input in = G.mode == M_TITLE ? Input() : botMode ? botInput() : readInput();
     updateGame(in, dt);
+    if (cityOn) airportUpdate(G.time);
 }
 static void nap() {  // one millisecond
 #ifdef _WIN32
@@ -1518,6 +1658,40 @@ static void runCheck() {
         }
     std::printf("%d points, %d blocked, %d at the map border, %d steps\n", all, blocked, border, steps);
 }
+static void flyTest(int i, int which, float start) {  // --scene fly: takes off from the runway, --turn 3: starts in the air
+    if (flyers.empty()) return;
+    if (!i) {
+        G.fly = clampf((float)which, 0, 1) > 0;
+        Flyer &f = flyers[G.fly];
+        f.p = start > 2 ? V3(G.pl.x, 260, G.pl.z) : airfield.at(-1450, 0);
+        f.yaw = start > 2 ? G.camYaw : std::atan2(airfield.u.x, airfield.u.z);
+        if (start > 2) f.air = true, f.speed = 105, f.thrust = f.throttle = .42f, f.gear = f.flaps = 0;
+        haveCam = false;
+    }
+    Flyer &f = flyers[std::max(0, G.fly)];
+    if (start < -2) {  // --turn -3: comes in to land
+        if (!i) {
+            f.p = airfield.at(6300, 0, 260);
+            f.yaw = std::atan2(-airfield.u.x, -airfield.u.z);
+            f.air = true;
+            f.speed = 95;
+            f.thrust = f.throttle = .35f;
+        }
+        V3 d = f.p - airfield.o;
+        float u = -dot(d, airfield.u), want = f.p.y > 12 ? -std::max(0.f, (f.p.y - (-1250 - u) * .052f) * .1f) - f.speed * .052f : -1.2f;
+        float nose = .02f + want / 90;
+        special[GLUT_KEY_DOWN] = f.air && f.p.y > 15 && f.pitch < nose - .012f;
+        special[GLUT_KEY_UP] = f.air && f.p.y > 15 && f.pitch > nose + .012f;
+        keys['w'] = f.air && f.speed < 74 && f.p.y > 12;
+        keys['s'] = f.speed > 78 || f.p.y < 12;
+        if (i % 30 == 0) std::printf("%4.1f s u %6.0f high %5.1f speed %5.1f vy %5.1f pitch %.3f flaps %.2f gear %.2f power %.2f air %d fly %d\n", i / 60.f, u, f.p.y, f.speed, f.vy, f.pitch, f.flaps, f.gear, f.throttle, f.air, G.fly);
+        return;
+    }
+    if (i % 60 == 0) std::printf("%3d s high %5.1f speed %5.1f vy %5.1f pitch %.3f roll %.2f flaps %.2f gear %.2f\n", i / 60, f.p.y, f.speed, f.vy, f.pitch, f.roll, f.flaps, f.gear);
+    keys['w'] = start <= 2;
+    special[GLUT_KEY_DOWN] = start <= 2 && f.speed > liftOff(f) && f.pitch < .19f;
+    keys['d'] = start > 3;
+}
 static void savePpm(const char *path) {
     std::vector<unsigned char> px(winW * winH * 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -1600,12 +1774,18 @@ int main(int argc, char **argv) {
                 secs = (float)std::atof(argv[++i]);
             else if (a == "--yaw")
                 yaw = (float)std::atof(argv[++i]);
-            else if (a == "--at" && i + 2 < argc) {
+            else if (a == "--eye" && i + 2 < argc) {  // a free camera: x y z, looking --yaw and --down
+                airView = .01f;
+                airEye.x = px = (float)std::atof(argv[++i]);
+                airEye.y = (float)std::atof(argv[++i]);
+                airEye.z = pz = (float)std::atof(argv[++i]);
+            } else if (a == "--at" && i + 2 < argc) {
                 px = (float)std::atof(argv[++i]);
                 pz = (float)std::atof(argv[++i]);
             }
         }
     }
+    if (airView > 0 && lookDown > -9) airView = std::max(1e-4f, lookDown);
     glClear(GL_COLOR_BUFFER_BIT);
     initGfx();
     initWorld();
@@ -1663,6 +1843,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < secs * 60; i++) {
             if (s == "heat") G.heat = std::max(G.heat, 3.f);
             if (s == "run") keys['w'] = true, shiftHeld = true, keys[' '] = pick == 2 && i > secs * 60 - 18;
+            if (s == "fly") flyTest(i, (int)pick, turn);
             if (s == "drive") keys['w'] = true, keys['a'] = turn > 1 && i > secs * 60 - 25;
             if (s == "aim") keys['w'] = pick < 2, keys['d'] = pick == 1, keys['f'] = i % 20 == 0;
             if (s == "range") {  // shoots at a person and a car, --turn 1 at the car only
@@ -1731,7 +1912,7 @@ int main(int argc, char **argv) {
         mapReset();
         if (std::getenv("ZOOM")) mapZoom((float)std::atof(std::getenv("ZOOM")), winW / 2.f, winH / 2.f, winW, winH);
         if (std::getenv("DBG")) std::printf("y %.3f ground %.3f\n", G.pl.y, groundH(G.pl.x, G.pl.z));
-        airView = s == "air" ? pick : 0;  // from above, --car N metres up
+        if (s == "air") airView = .75f, airEye = V3(px, pick, pz);  // from above, --car N metres up
         if (s == "cars" || s == "lamps") {
             showCars();
             for (Car &c : G.cars)
@@ -1824,7 +2005,7 @@ int main(int argc, char **argv) {
         }
         int t0 = glutGet(GLUT_ELAPSED_TIME);
         renderWorld();
-        if (s != "cars" && s != "lamps") drawHud(winW, winH, bigMap);
+        if (airView <= 0 && s != "cars" && s != "lamps") drawHud(winW, winH, bigMap);
         glFinish();
         std::printf("frame %d ms, gl error %d\n", glutGet(GLUT_ELAPSED_TIME) - t0, glGetError());
         savePpm(shot);

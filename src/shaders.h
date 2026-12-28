@@ -65,7 +65,7 @@ void main() {
     else if (m == 18) { layer(1, 6., tp, b, .5, t, r, ao, h); a *= t * mix(vec3(.84, .82, .78), vec3(1.16, 1.10, 1.01), vn(p.xz * .16) * .6 + vn(p.xz * 1.1) * .4); N = b; ground = true; mir = .25 * uRain; }
     else if (m == 16) { vec2 q = p.xz; float w1 = vn(q * .35 + uTime * .5), w2 = vn(q * 1.1 - uTime * .7); vec2 g = vec2(vn(q * .35 + vec2(.2, 0) + uTime * .5) - w1, vn(q * .35 + vec2(0, .2) + uTime * .5) - w1) + vec2(vn(q * 1.1 + vec2(.2, 0) - uTime * .7) - w2, vn(q * 1.1 + vec2(0, .2) - uTime * .7) - w2) * .6; float fd = 1. / (1. + length(p - uEye) * .006); N = normalize(vec3(-g.x * 1.6 * fd, 1, -g.y * 1.6 * fd)); r = .08; mir = .85; ground = true; }
     vec3 c = shade(a, N, p, r, metal, ao, em, ground);
-    if (mir > 0. && uPass == 0) { vec3 V = normalize(uEye - p); float f = mix(m == 16 ? .05 : .28, 1., pow(1. - max(dot(vec3(0, 1, 0), V), 0.), 3.)); vec2 uv = gl_FragCoord.xy / uScreen + (N.xz) * vec2(.05, .09) * (m == 16 ? 1.6 : .35); uv.y += (uRain > 0. ? (vn(p.xz * 9. + uTime * 6.) - .5) * .012 * uRain : 0.); vec3 rc = p.y > .4 ? skyCol(reflect(-V, N)) : textureLod(uRefl, uv, (1. - mir) * 3.5).rgb; c = mix(c, rc, clamp(f * mir, 0., 1.)); }
+    if (mir > 0. && uPass == 0) { vec3 V = normalize(uEye - p); float f = mix(m == 16 ? .05 : .28, 1., pow(1. - max(dot(vec3(0, 1, 0), V), 0.), 3.)); vec2 uv = gl_FragCoord.xy / uScreen + (N.xz) * vec2(.05, .09) * (m == 16 ? 1.6 : .35); uv.y += (uRain > 0. ? (vn(p.xz * 9. + uTime * 6.) - .5) * .012 * uRain : 0.); vec3 rc = p.y > .4 || (p.y < -.4 && m != 16) ? skyCol(reflect(-V, N)) : textureLod(uRefl, uv, (1. - mir) * 3.5).rgb; c = mix(c, rc, clamp(f * mir, 0., 1.)); }
     o = vec4(fogged(c, p), al);
 })";
 

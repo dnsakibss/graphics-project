@@ -359,6 +359,10 @@ static void lampAt(int type, bool front, float &x, float &y, float &z) {
         x = s.halfW * (front ? .74f : .80f);
         y = front ? .95f : 1.05f;
         z = s.halfL + .07f;
+    } else if (isBike(type)) {
+        x = 0;
+        y = front ? (type == C_BIKE ? .86f : .80f) : type == C_BIKE ? .87f : .92f;
+        z = front ? (type == C_BIKE ? .64f : .74f) : .95f;
     } else if (type == C_CNG) {
         x = front ? 0 : .52f;
         y = front ? .80f : .79f;
@@ -379,9 +383,14 @@ void drawLampHalos(const Car &c, float night, const View &v, float size, float p
     lampAt(c.type, front, x, y, z);
     float slope = std::sin(c.pitch) * -z * end, far = clampf(len(eye) / 60, 0, 1);  // distant lamps are mostly halo
     for (int k = -1; k <= 1; k += 2) {
-        if (x == 0 && k > 0) break;
+        bool bike = isBike(c.type);
+        if (x == 0 && k > 0 && !bike) break;
         V3 p = V3(c.x, c.y + y + slope, c.z) + f * (z * end) + r * (x * k);
         p = p + norm(v.eye - p) * .22f;
+        if (bike && k > 0) {  // one lamp, but indicators on both sides
+            if (blinkNow(c, -k)) billboard(p + r * .14f, mix(.30f, .55f, far) * size, V3(1, .50f, .08f), .7f * face * power, v.right, v.up);
+            continue;
+        }
         if (on && front && night > .1f)
             billboard(p, mix(.42f, .75f, far) * size, V3(1, .95f, .82f), .75f * night * face * power, v.right, v.up);
         if (on && !front && (c.brakeLight || night > .1f))
@@ -424,7 +433,7 @@ static GLuint beamTex() {
 void drawBeam(const Car &c, float strength, float lift) {
     if (c.type == C_RICKSHAW) return;
     V3 f = fwdOf(c.yaw), r(f.z, 0, -f.x), o = V3(c.x, c.y + lift, c.z) + f * (SPEC[c.type].halfL - .1f);
-    float rise = -std::tan(c.pitch) * (c.y > .5f), wid = c.type == C_CNG ? 5.f : 8.f, reach = c.type == C_CNG ? 22.f : 34.f;
+    float rise = -std::tan(c.pitch) * (c.y > .5f), small = c.type == C_CNG || isBike(c.type), wid = small ? 5.f : 8.f, reach = small ? 24.f : 34.f;
     useTex(beamTex());
     glColor4f(1, .95f, .82f, strength);
     glBegin(GL_QUADS);

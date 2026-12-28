@@ -833,11 +833,18 @@ static void groundPass(const Light &L, const View &v, const ScenePasses &p) {
     glStencilFunc(GL_NOTEQUAL, 0, 255);
     glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
     p.marks(L);
+    glDisable(GL_BLEND);
+    glDepthMask(1);
+    glStencilFunc(GL_EQUAL, 1, 255);  // where the ground itself is in sight
+    gxUseProgram(pDepth.id);
+    p.holes(v);
     glDisable(GL_STENCIL_TEST);
 }
+bool floorImage = false;
 enum Look3D { LOOK_MAIN, LOOK_FLOOR, LOOK_BACK };  // the picture itself, its image in wet streets, the rear-view mirror
 static void worldPass(const Light &L, const View &v, const ScenePasses &p, Look3D look) {
     bool mirror = look == LOOK_FLOOR;
+    floorImage = mirror;
     common(pInst);
     common(pLit);
     common(pFx);
@@ -869,6 +876,7 @@ static void worldPass(const Light &L, const View &v, const ScenePasses &p, Look3
     drawBatches(v, parts, quality == Q_FULL ? 60 : 35, false);
     p.solids(v, look == LOOK_MAIN ? PASS_MAIN : PASS_MIRROR);
     p.glows(L);
+    floorImage = false;
 }
 // Rows of the mirror image that a floor can show: only those below the horizon, and a little more for the ripples.
 static int mirrorRows(const View &v, float fovDeg, int h) {

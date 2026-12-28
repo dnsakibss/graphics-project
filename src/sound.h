@@ -4,6 +4,7 @@ enum Sfx { S_ZAP, S_CRASH, S_DOOR, S_STEP, S_CASH, S_HORN, S_THUD, S_UI, S_SPLAS
 struct SoundScene {  // continuous sounds, refreshed every frame
     bool driving, paused;
     float rpm, throttle, skid, speed, traffic, siren, rain, sea, night;
+    float jet, jetPan;  // the closest aeroplane
     int engine;  // vehicle type, changes the engine's voice
 };
 bool soundInit();

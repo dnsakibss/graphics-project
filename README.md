@@ -4,11 +4,26 @@
 
 ![The Fielder driving under the long flyover in Chattogram](docs/chattogram.jpg)
 
-Drive a courier's Toyota Corolla Fielder through Dhaka, Chattogram and Sylhet, or play the first story in the invented harbor city of Port Calder. Take jobs, dodge rickshaws and buses, borrow other cars and lose the police.
+You are Sakib, a courier with a Toyota Corolla Fielder. Drive through Dhaka, Chattogram and Sylhet, or play the first story in the invented harbor city of Port Calder. Take jobs, dodge rickshaws and buses, borrow other cars and motorbikes, fly a Dreamliner from Hazrat Shahjalal International Airport and lose the police.
 
 [Play it on Windows](#play-it-on-windows) · [Build it in Code::Blocks](#build-it-in-codeblocks) · [Controls](#controls) · [Cars](#cars) · [Maps](#maps)
 
 ## Pictures
+
+![Boeing planes at the gates of Terminal 3](docs/terminal3.jpg)
+
+Terminal 3 of Hazrat Shahjalal International Airport
+
+| | |
+| --- | --- |
+| ![A Boeing 787-8 Dreamliner on the apron](docs/dreamliner.jpg) The Boeing 787-8 Dreamliner, one of the two planes you can fly | ![A Boeing 777-300ER on the apron](docs/boeing-777.jpg) The Boeing 777-300ER, the other one |
+| ![Terminal 1 at night with red letters on the roof](docs/terminal1-night.jpg) Terminal 1 at night | ![The glass control tower beside a white office block](docs/control-tower.jpg) The control tower |
+| ![A pointed concrete arch over a canal beside 300 Feet Road](docs/canal-bridge.jpg) A canal bridge on 300 Feet Road | ![300 Feet Road with its white lamps, red walkway and canal](docs/300-feet.jpg) 300 Feet Road |
+| ![Inside an underpass of 300 Feet Road](docs/underpass.jpg) An underpass on 300 Feet Road | ![The cockpit of the plane during take-off](docs/plane-cockpit.jpg) In the cockpit |
+
+![A Bajaj Pulsar 150 and a Yamaha R15 with riders in helmets](docs/bikes.jpg)
+
+The motorbikes: Bajaj Pulsar 150 and Yamaha R15
 
 ![The Padma Bridge crossing the river on its piers](docs/padma-bridge.jpg)
 
@@ -36,10 +51,14 @@ First person from the driver's seat
 
 ## What is in it
 
-- One joined map, 21.8 by 47.2 km, from Mirpur and the Savar road through Dhaka and Keraniganj, down the expressway to Mawa and over the Padma Bridge to Jajira
+- One joined map, 33.4 by 53.5 km, from the airport, 300 Feet Road and Purbachal in the north through Dhaka and Keraniganj, down the expressway to Mawa and over the Padma Bridge to Jajira
 - Two ways to the bridge: over Bosila Bridge and through Keraniganj, or from Dhanmondi by New Market, Dhaka University and Gulistan
 - Maps of Kuril, Chattogram and Sylhet, and one invented city
-- A list of 49 places to go to at once (press J)
+- Hazrat Shahjalal International Airport with all three terminals, and Boeing 787, 777-300ER and 737 planes that land, taxi, park and take off
+- Two planes you can fly yourself, a Boeing 787-8 and a 777-300ER, with a working cockpit
+- 300 Feet Road from Kuril to Kanchan Bridge, with its canals, underpasses, footbridges and bridges
+- Two motorbikes to ride, a Bajaj Pulsar 150 and a Yamaha R15
+- A list of 62 places to go to at once (press J)
 - 15 detailed car models, plus CNGs, cycle rickshaws and city buses
 - First person and third person cameras, on foot and in every vehicle
 - Car interiors with working dials, a rear-view mirror, a screen that shows the GPS, and wipers
@@ -64,7 +83,7 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | Mouse or arrow keys | Look around |
 | Shift | Sprint |
 | Space | Jump, or handbrake in a car |
-| E | Enter or leave a car |
+| E | Enter or leave a car, a motorbike or a plane |
 | Left click or F | Fire, hold it for the automatic guns |
 | Right click or C | Aim |
 | 1 to 6, or mouse wheel | Choose a weapon |
@@ -84,6 +103,22 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | P or Esc | Pause |
 | F11 | Full screen without borders, or a window |
 
+### Flying
+
+Press J and choose **Fly a plane yourself**. Walk up to the 787 or the 777 and press E.
+
+| Key | Action |
+| --- | --- |
+| W, S | More or less power. On the ground S brakes |
+| A D, or left and right arrow | Steer on the ground, turn in the air |
+| Down arrow | Nose up |
+| Up arrow | Nose down |
+| Space | Brakes |
+| V | Camera: behind the plane, further away, or in the cockpit |
+| E | Leave the plane when it stands still |
+
+Taxi to the runway, hold W, and pull the nose up with the down arrow at about 260 km/h. The line at the bottom of the screen says what to do next. To land, line up with the runway, keep the wings level and sink slowly. The wheels and flaps work by themselves. A hard landing or a building ends the flight.
+
 ## How it plays
 
 - Walk into the amber beacon outside the courier office to start a job. There are five story jobs, then endless timed deliveries.
@@ -93,6 +128,14 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 - Gun shops are the orange squares on the map. Walk up to the table and press E. They sell a pistol, a submachine gun, a shotgun, an assault rifle and a scoped rifle, and ammo for each. All of them are invented models. You start with enough money for the pistol.
 - To lose the patrol, stay out of sight for a while, or stop under the respray garage canopy ($100, which also repairs the car).
 - Progress and cash are saved after each job, separately for each map.
+
+## Motorbikes and planes
+
+The motorbikes stand at the roadside and ride in the traffic, like cars. They lean into the turns, and a hard crash throws you off. Sakib and the other riders wear helmets.
+
+The planes follow the published sizes of the Boeing 787-8, 787-9, 777-300ER and 737-800. One circuit runs all the time: a plane lands, taxis along the runway and takes off again. The other planes stand at the gates. The paint is made up in the style of the airlines that fly to Dhaka and carries no airline logos.
+
+All motorbikes and planes were modeled in code for this game. Their names belong to the makers, who have no part in this project.
 
 ## Cars
 
@@ -116,7 +159,7 @@ Pick a map on the title screen with the left and right arrow keys.
 
 | Map | What is in it |
 | --- | --- |
-| Dhaka to the Padma Bridge | Mohammadpur, Bosila Road and Bridge, the Beribadh with Dhaka Uddan and Chandrima Model Town, Gabtoli and the Savar road, Mirpur, Dhanmondi, New Market, Dhaka University and Gulistan, with the metro line. Then Keraniganj, the Dhaka-Mawa Expressway with its service roads and toll plazas, Mawa, the Padma Bridge and Jajira |
+| Dhaka to the Padma Bridge | Hazrat Shahjalal International Airport, Airport Road, Kuril, 300 Feet Road, Purbachal and Kanchan Bridge, Banani and Mohakhali, Mohammadpur, Bosila Road and Bridge, the Beribadh with Dhaka Uddan and Chandrima Model Town, Gabtoli and the Savar road, Mirpur, Dhanmondi, New Market, Dhaka University and Gulistan, with the metro line. Then Keraniganj, the Dhaka-Mawa Expressway with its service roads and toll plazas, Mawa, the Padma Bridge and Jajira |
 | Kuril and Bashundhara | Real streets, building outlines, the Kuril flyover and the expressways |
 | Chattogram | GEC, Tiger Pass and Lalkhan Bazar with the long flyover. The ground is flat, without the real hills |
 | Sylhet | Zindabazar and Ambarkhana, with the Surma river and its bridges |
@@ -124,9 +167,13 @@ Pick a map on the title screen with the left and right arrow keys.
 
 Street names, street shapes and building outlines are real. In the joined Dhaka map most building heights come from satellite measurements too, and the widths of streets are worked out from the space between the buildings. The heights of bridges and embankments, the plants on the dividers and all facades are estimates. The Parliament, Shaheed Minar and the Rayer Bazar memorial are simplified models. Large name boards carry real names from the map data. Shop signs, characters and stories are invented, and the facades are generated, so ordinary buildings do not look like the real ones.
 
+At the airport, the runway, taxiways, gates and outlines of the terminals come from the map data. The look of the terminals and the control tower follows photos on Wikimedia Commons: the mushroom columns and red letters of Terminals 1 and 2, the glass tower beside its office block, and the white roof with square skylights of Terminal 3. Heights, the back of the buildings, the hangars and the apron of Terminal 3 are estimates. The raised driveway in front of Terminals 1 and 2 lies at ground level in the game.
+
+300 Feet Road is officially called July 36 Expressway, or Purbachal Expressway before that. Its lanes, service roads, footpaths and canals come from the map data too. The pointed arches over the canals, the white lamps, the red walkways and the striped barriers follow photos. The depth of the underpasses and the height of the bridges are estimates.
+
 The Padma Bridge follows its published measurements: 6.15 km, 41 spans of 150 m on 42 piers, a 22 m wide road deck with four lanes, and one railway track below it inside the steel truss. The exact truss members, the shape of the pier heads, the height of the road above the ground, the slopes of the approaches, the fields and the village trees are estimates. Outside the city only the main roads and the roads around them are included, so the ground beyond them is open country.
 
-Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` and, for the joined Dhaka map, `tools/make_dhaka.py` turn that data into the files in `maps/`. Building heights in the Dhaka map: Google Open Buildings 2.5D Temporal dataset, CC BY 4.0. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
+Map data: (c) OpenStreetMap contributors and Overture Maps Foundation, under the Open Database License (ODbL). `tools/make_city.py` and, for the joined Dhaka map, `tools/make_dhaka.py` with `tools/north.py` turn that data into the files in `maps/`. Building heights in the Dhaka map: Google Open Buildings 2.5D Temporal dataset, CC BY 4.0. To add a city, make a `.city` file and add a line to `maps/cities.txt`.
 
 The program looks for the `maps` folder beside itself and up to three folders up. Without it, only Port Calder can be played.
 
@@ -157,7 +204,7 @@ freeglut is already in the project, so there is nothing else to install. If you 
 
 ## People
 
-You wear a black leather jacket, everyone else has everyday clothes. Bodies walk and run with recorded human movement, take time to start, turn and stop, and fall for real when a car hits them. The models are from Microsoft's free Rocketbox library, see [people/CREDITS.md](people/CREDITS.md). Keep the `people` folder next to the game: without it, simple figures are drawn instead.
+You play Sakib, in a black leather jacket. Everyone else has everyday clothes. Bodies walk and run with recorded human movement, take time to start, turn and stop, and fall for real when a car hits them. The models are from Microsoft's free Rocketbox library, see [people/CREDITS.md](people/CREDITS.md). Keep the `people` folder next to the game: without it, simple figures are drawn instead.
 
 ## Where things are
 
@@ -175,6 +222,10 @@ You wear a black leather jacket, everyone else has everyday clothes. Bodies walk
 | `src/game.cpp` | Driving physics, traffic, pedestrians, patrol and jobs |
 | `src/people.cpp` | The bodies: walking, running, aiming, falling and getting up |
 | `src/cockpit.cpp` | The insides of the cars: dashboard, dials, mirror, wheel, seats and wipers |
+| `src/airport.cpp` | The airport: terminals, tower, hangars, gates, lights and the planes' timetable |
+| `src/planes.cpp` | The models of the planes |
+| `src/flight.cpp` | Flying a plane, and its cockpit |
+| `src/bikes.cpp` | The motorbikes and how people sit on them |
 | `src/guns.cpp` | The guns' data and models, and the gun shops |
 | `src/gps.cpp` | The GPS: finding the way, following it and the next turn |
 | `src/hud.cpp` | Map, meters, text and menus |

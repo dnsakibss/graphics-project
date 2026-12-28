@@ -1,6 +1,7 @@
 // Everything drawn flat on the screen: map, meters, messages, title and pause screens.
 #include "hud.h"
 #include "city.h"
+#include "flight.h"
 static const V3 AMBER(1, .72f, .25f), TEAL(.30f, .85f, .82f), CREAM(.98f, .95f, .88f), CORAL(1, .42f, .32f), VIOLET(.74f, .46f, 1);
 static float textW(const char *s, float size) {
     float w = 0;
@@ -236,11 +237,11 @@ static void wrapText(float x, float y, float size, const std::string &s, float m
         text(x, y + (lines.size() - 1 - k) * size * 1.55f, size, lines[k].c_str(), c, 1, align);
 }
 static void controls(float x, float y, float s) {
-    static const char *K[][2] = {{"W A S D", "Walk or drive"},
+    static const char *K[][2] = {{"W A S D", "Walk, drive or fly (arrow keys fly too)"},
                                  {"Mouse", "Look around (arrow keys work too)"},
                                  {"Shift", "Sprint"},
                                  {"Space", "Jump, or handbrake in a car"},
-                                 {"E", "Enter or leave a car"},
+                                 {"E", "Enter or leave a car, bike or plane"},
                                  {"Left click or F", "Fire"},
                                  {"Right click or C", "Aim"},
                                  {"1 to 6, or wheel", "Choose a weapon"},
@@ -270,6 +271,7 @@ static void gunIcon(int kind, float x, float y, float s) {  // seen from the sid
     glPopMatrix();
 }
 static void gunReadout(float W) {
+    if (G.fly >= 0) return;
     const Player &p = G.pl;
     const Gun &g = GUNS[p.gun];
     float x = W - 28, y = p.car >= 0 ? 196 : 34;
@@ -550,10 +552,12 @@ static void placeList(float W, float H) {
     text(W / 2, H - 112, 14, G.pl.car >= 0 ? "The car comes with you" : "You arrive on foot", CREAM, 1, 1);
     for (size_t i = 0; i < spawnPlaces.size(); i++) {
         float x, y, cw;
-        if (placeBox((int)i, W, H, &x, &y, &cw)) text(x + 14, y + 44, 13, spawnPlaces[i].group.c_str(), TEAL);
+        const char *group = spawnPlaces[i].group.c_str();
+        if (placeBox((int)i, W, H, &x, &y, &cw)) text(x + 8, y + 44, 13 * std::min(1.f, (cw - 16) / textW(group, 13)), group, TEAL);
         bool on = (int)i == placeMenu;
         rect(x + 5, y, cw - 10, 32, on ? V3(.72f, .42f, .06f) : V3(.16f, .26f, .31f), 1);
-        text(x + 15, y + 11, 12, spawnPlaces[i].name.c_str(), CREAM);
+        const char *name = spawnPlaces[i].name.c_str();
+        text(x + 13, y + 11, 12 * std::min(1.f, (cw - 26) / textW(name, 12)), name, CREAM);
     }
     text(W / 2, 40, 15, "Click a place, or use the arrow keys and Enter. J closes the list.", TEAL, 1, 1);
 }
@@ -738,6 +742,22 @@ void drawHud(int w, int h, bool bigMap) {
         text(x, y - 10, 34, b, CREAM, 1, 1);
         text(x, y - 32, 12, "km/h", CREAM, 1, 1);
         meter(x - 36, y - 54, 72, c.health / 100, c.health < 35 ? CORAL : V3(.85f, .87f, .88f));
+    } else if (G.fly >= 0) {
+        const Flyer &f = flyers[G.fly];
+        float x = W - 104, y = 96, high = f.p.y - groundH(f.p.x, f.p.z, f.p.y);
+        disc(x, y, 76, V3(.04f, .06f, .08f), .5f);
+        arc(x, y, 64, PI * 1.25f, -PI * .25f, 6, V3(.3f, .34f, .38f), .8f);
+        arc(x, y, 64, PI * 1.25f, PI * 1.25f - PI * 1.5f * clampf(f.speed / 185, 0, 1), 6, f.air || f.speed < liftOff(f) ? AMBER : TEAL, 1);
+        std::snprintf(b, sizeof b, "%d", (int)(f.speed * 3.6f));
+        text(x, y - 10, 34, b, CREAM, 1, 1);
+        text(x, y - 32, 12, "km/h", CREAM, 1, 1);
+        std::snprintf(b, sizeof b, "%d m high", (int)high);
+        text(x, y + 88, 15, b, CREAM, 1, 1);
+        text(x, y - 58, 11, "power", CREAM, .8f, 1);
+        meter(x - 36, y - 68, 72, f.throttle, AMBER);
+        const char *tip = !f.air ? f.speed < liftOff(f) * .3f ? "W power     A D steer     S or Space brake" : f.speed < liftOff(f) ? "Keep it straight" : "Down arrow: pull the nose up"
+                                 : f.speed < liftOff(f) * .86f ? "Too slow: W for power, and let the nose down" : high < 150 && f.vy < 0 ? "Wings level, sink slowly, nose a little up" : "Arrows: nose up or down     A D turn     W S power";
+        text(W / 2, 40, 14, tip, CREAM, .85f, 1);
     } else if (G.pl.gun) {
         if (!scope) gunCross(W / 2, H / 2);
     } else {

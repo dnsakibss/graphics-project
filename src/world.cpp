@@ -1,3 +1,6 @@
+#include "airport.h"
+#include "flight.h"
+#include "game.h"
 #include "city.h"
 #include "render.h"
 std::vector<Box3> solids;
@@ -13,7 +16,7 @@ int mapNow = -1;
 static float gridX, gridZ, gridS = 20;
 static int gridW, gridH;
 static std::vector<std::vector<int>> grid;
-GLuint lampList, signalList;
+GLuint lampList, tallLampList, signalList;
 static GLuint groundPbr, shorePbr, groundList, backList, wallList[N][N], litList[N][N], detailList[N][N], rampList, worksList,
     bladeList;
 static std::vector<Sign> signs[N][N];
@@ -811,6 +814,33 @@ static void buildProps() {  // models shared by all maps, then the fixed structu
     box(-.12f, 6.29f, 1.36f, .12f, 6.34f, 2.1f);
     glEnd();
     glEndList();
+    if (!tallLampList) tallLampList = glGenLists(1);
+    glNewList(tallLampList, GL_COMPILE);
+    material(MAT_PLAIN);
+    glBegin(GL_QUADS);  // arms reach along +z and -z
+    glColor3f(.90f, .91f, .92f);
+    cylinder(0, 0, 0, .17f, .15f, .5f, 8);
+    cylinder(0, .5f, 0, .11f, .08f, 8.3f, 8);
+    glColor3f(.08f, .16f, .52f);
+    cylinder(0, 7.5f, 0, .13f, .12f, .8f, 8);
+    for (int k = -1; k <= 1; k += 2) {
+        static const float Y[] = {7.7f, 8.15f, 8.6f, 8.95f, 9.2f}, Z[] = {.05f, .55f, 1.15f, 1.8f, 2.4f};
+        for (int i = 0; i < 4; i++) {
+            V3 a(0, Y[i], k * Z[i]), b(0, Y[i + 1], k * Z[i + 1]), u(0, .045f, 0), w(.045f, 0, 0), m = (a + b) * .5f;
+            quadOut(a + u - w, b + u - w, b + u + w, a + u + w, m);
+            quadOut(a - u - w, b - u - w, b - u + w, a - u + w, m);
+            quadOut(a - u + w, b - u + w, b + u + w, a + u + w, m);
+            quadOut(a - u - w, b - u - w, b + u - w, a + u - w, m);
+        }
+        box(-.03f, 7.9f, k > 0 ? .1f : -1.0f, .03f, 7.95f, k > 0 ? 1.0f : -.1f);
+    }
+    glColor3f(.20f, .22f, .24f);
+    for (int k = -1; k <= 1; k += 2) box(-.14f, 9.14f, k > 0 ? 2.2f : -3.1f, .14f, 9.27f, k > 0 ? 3.1f : -2.2f);
+    glColor3f(1, .95f, .84f);
+    material(MAT_LAMP);
+    for (int k = -1; k <= 1; k += 2) box(-.11f, 9.10f, k > 0 ? 2.3f : -3.0f, .11f, 9.14f, k > 0 ? 3.0f : -2.3f);
+    glEnd();
+    glEndList();
     if (!signalList) signalList = glGenLists(1);
     glNewList(signalList, GL_COMPILE);
     material(MAT_PLAIN);
@@ -1145,7 +1175,7 @@ void drawShadowsStatic(const View &v, V3 s) {
         glTranslatef(p.x, 0, p.z);
         glMultMatrixf(m);
         glRotatef(deg(p.yaw), 0, 1, 0);
-        glCallList(lampList);
+        glCallList(p.kind ? tallLampList : lampList);
         glPopMatrix();
     }
 }
@@ -1262,7 +1292,7 @@ void drawProps(const View &v, float t) {
             glRotatef(p.fall * 86, a.x, 0, a.z);
         }
         glRotatef(deg(p.yaw), 0, 1, 0);
-        glCallList(lampList);
+        glCallList(p.kind ? tallLampList : lampList);
         glPopMatrix();
     }
     if (cityOn) {
@@ -1303,7 +1333,11 @@ void drawProps(const View &v, float t) {
 void drawPropGlows(const View &v, float t, float night) {
     static const V3 LC[3] = {V3(.25f, 1, .55f), V3(1, .75f, .2f), V3(1, .25f, .18f)};
     glBegin(GL_QUADS);
-    if (cityOn) citySignalGlows(v, t, night);
+    if (cityOn) {
+        citySignalGlows(v, t, night);
+        airportGlows(v, night, t);
+        flyerGlows(v, night, t, G.fly >= 0 && G.firstPerson() ? G.fly : -1);
+    }
     for (int i = 0; i <= N && !cityOn; i++)
         for (int j = 0; j <= N; j++) {
             if (!visible(v, i * P, j * P, 14) || dist2d(i * P, j * P, v.eye.x, v.eye.z) > 230) continue;
@@ -1328,8 +1362,11 @@ void drawPropGlows(const View &v, float t, float night) {
             float d = dist2d(p.x, p.z, v.eye.x, v.eye.z);
             if (d > 480) continue;
             V3 f = fwdOf(p.yaw);
-            billboard(V3(p.x + f.x * 1.75f, p.y + 6.3f, p.z + f.z * 1.75f), 1.7f + d * .006f, V3(1, .80f, .50f), .55f * night,
-                      v.right, v.up);
+            for (int k = p.kind ? -1 : 1; k <= 1; k += 2) {
+                float o = p.kind ? k * 2.65f : 1.75f;
+                billboard(V3(p.x + f.x * o, p.y + (p.kind ? 9.05f : 6.3f), p.z + f.z * o), 1.7f + d * .006f, p.kind ? V3(1, .92f, .76f) : V3(1, .80f, .50f), .55f * night,
+                          v.right, v.up);
+            }
         }
     if (night > .05f && !cityOn) {
         float a = t * .7f;
@@ -1354,11 +1391,10 @@ void drawPropGlows(const View &v, float t, float night) {
 void drawLampPools(const View &v, float night) {
     glBegin(GL_QUADS);
     glColor4f(1, .74f, .42f, .52f * night);
-    const float r = 9.5f;
     for (const Prop &p : lamps) {
         if (p.fall > 0 || p.y > .1f || !visible(v, p.x, p.z, 10) || dist2d(p.x, p.z, v.eye.x, v.eye.z) > 380) continue;
         V3 f = fwdOf(p.yaw);
-        float x = p.x + f.x * 2, z = p.z + f.z * 2;
+        float r = p.kind ? 14.f : 9.5f, o = p.kind ? 0.f : 2.f, x = p.x + f.x * o, z = p.z + f.z * o;
         glTexCoord2f(0, 0);
         glVertex3f(x - r, .15f, z - r);
         glTexCoord2f(0, 1);
