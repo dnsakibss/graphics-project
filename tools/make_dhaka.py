@@ -16,15 +16,19 @@ from shapely.geometry import LineString, Point, box
 from scipy.spatial import cKDTree
 from shapely.ops import substring, unary_union
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from north import Airport, Hundred
 from make_city import CACHE, ENGLISH, HERE, RANK, RELEASE, label, polys, rects, triangles
 
 CITY = (90.315, 23.700, 90.420, 23.813)  # Mirpur to Gulistan, with every street
-BOX = (90.228, 23.388, 90.442, 23.813)   # and down to the far side of the Padma
+BOX = (90.228, 23.388, 90.556, 23.8705)  # down to the far side of the Padma, and up to the airport and 300 Feet Road
 # Outside the city the streets and houses are kept along these ways only: longitude and latitude, metres on both sides
 WAYS = [(400, (90.345, 23.743), (90.334, 23.730), (90.346, 23.720), (90.358, 23.714), (90.347, 23.7065), (90.345, 23.698), (90.398, 23.701)),
         (350, (90.345, 23.698), (90.317, 23.695), (90.3105, 23.689), (90.325, 23.685), (90.343, 23.671), (90.353, 23.659)),
         (450, (90.398, 23.714), (90.404, 23.677)), (450, (90.412, 23.720), (90.4345, 23.710), (90.436, 23.695), (90.422, 23.683)),
-        (700, (90.267, 23.4735), (90.2865, 23.4745), (90.2875, 23.4650))]
+        (700, (90.267, 23.4735), (90.2865, 23.4745), (90.2875, 23.4650)),
+        (420, (90.386, 23.7655), (90.3925, 23.768), (90.399, 23.778), (90.4005, 23.794), (90.4045, 23.8115), (90.4135, 23.818), (90.4205, 23.824), (90.4185, 23.837), (90.4075, 23.852), (90.4000, 23.861), (90.4000, 23.8685)),
+        (450, (90.4205, 23.824), (90.479, 23.8373), (90.522, 23.8373), (90.530, 23.8343), (90.540, 23.8345), (90.5550, 23.8385)),
+        (1000, (90.3915, 23.852), (90.4045, 23.8355))]
 EXPRESSWAY = 600   # the same for the expressway
 LON0, LAT0 = 90.372, 23.752
 KY = 110950.; KX = 111320 * math.cos(math.radians(LAT0))
@@ -32,7 +36,10 @@ KY = 110950.; KX = 111320 * math.cos(math.radians(LAT0))
 WIDTH = dict(motorway=(5, 7, 6), trunk=(4.2, 7.5, 5.2), primary=(4.2, 7.5, 6), secondary=(3.8, 7, 5.5), tertiary=(3.0, 5, 4),
              residential=(2.5, 3.6, 3), unclassified=(2.5, 4, 3), living_street=(2.5, 2.8, 2.5), service=(2.5, 3, 2.5))
 BANK = {'Beribadh Road': 2.8, 'Mirpur Beribadh Road': 2.8, 'Sadarghat-Gabtoli Road': 2.8}  # raised roads, metres above the land
-ENGLISH.update({'সদরঘাট - গাবতলী সড়ক': 'Beribadh Road', 'মিরপুর বেড়িবাধ সড়ক': 'Mirpur Beribadh Road', 'মোহাম্মদপুর বেড়িবাঁধ সংযোগ সড়ক': 'Mohammadpur Beribadh Link Road',
+ENGLISH.update({'জুলাই ৩৬ এক্সপ্রেসওয়ে': 'July 36 Expressway', 'পূর্বাচল লিংক রোড': 'Purbachal Link Road', 'ঢাকা মহানগর বাইপাস': 'Dhaka Bypass',
+                'ঢাকা এলিভেটেড এক্সপ্রেসওয়ে': 'Dhaka Elevated Expressway', 'ঢাকা–আশুলিয়া এলিভেটেড এক্সপ্রেসওয়ে': 'Dhaka-Ashulia Elevated Expressway', 'বিআরটি লাইন ৩': 'BRT Line 3',
+                'বিমানবন্দর সড়ক': 'Airport Road', 'ঢাকা - ময়মনসিংহ মহাসড়ক': 'Dhaka-Mymensingh Highway', 'ঢাকা-ময়মনসিংহ মহাসড়ক': 'Dhaka-Mymensingh Highway',
+                'সদরঘাট - গাবতলী সড়ক': 'Beribadh Road', 'মিরপুর বেড়িবাধ সড়ক': 'Mirpur Beribadh Road', 'মোহাম্মদপুর বেড়িবাঁধ সংযোগ সড়ক': 'Mohammadpur Beribadh Link Road',
                 'শের-ই-বাংলা মূল সড়ক': 'Sher-E-Bangla Road', 'নুরজাহান রোড': 'Nurjahan Road', 'সলিমুল্লাহ রোড': 'Salimullah Road',
                 'ঢাকা-আরিচা মহাসড়ক': 'Dhaka-Aricha Highway', 'ঢাকা - আরিচা মহাসড়ক': 'Dhaka-Aricha Highway', 'দারুস সালাম রোড': 'Darus Salam Road',
                 'ঢাকা-মাওয়া এক্সপ্রেসওয়ে': 'Dhaka-Mawa Expressway', 'মাওয়া-ভাঙ্গা এক্সপ্রেসওয়ে': 'Mawa-Bhanga Expressway',
@@ -42,6 +49,7 @@ ENGLISH.update({'সদরঘাট - গাবতলী সড়ক': 'Beribad
                 'মাওয়া ফেরি টার্মিনাল সড়ক': 'Mawa Ferry Terminal Road', 'শরীয়তপুর সড়ক': 'Shariatpur Road', 'মেয়র মোহাম্মদ হানিফ ফ্লাইওভার': 'Mayor Hanif Flyover',
                 'যাত্রাবাড়ি-গুলিস্তান ফ্লাইওভার': 'Mayor Hanif Flyover', 'নবাব ইউসুফ সড়ক': 'Nawab Yusuf Road', 'ধোলাইখাল সড়ক': 'Dholaikhal Road',
                 'দয়াগঞ্জ সড়ক': 'Doyagonj Road', 'গেণ্ডারিয়া নতুন রাস্তা': 'Gendaria New Road', 'ঢাকা–কুমিল্লা মহাসড়ক': 'Dhaka-Cumilla Highway', 'মিটফোর্ড রোড': 'Mitford Road'})
+NORTH = ('July 36 Expressway', 'Purbachal Link Road')
 RAISED = 1.5       # the expressway and its service roads lie this much above the fields
 PADMA = dict(length=6150., spans=41, deck=32., apart=5.45, half=4.75, rail=19.4)  # the main bridge: 41 spans of 150 m; the
 # road lies 13.6 m above the underside of the truss, which leaves 18.3 m for ships
@@ -69,6 +77,12 @@ SPAWNS = [
     ('Dhanmondi to Gulistan', 'TSC, Dhaka University', 90.3957, 23.7325, 3), ('Dhanmondi to Gulistan', 'Shaheed Minar', 90.3966, 23.7270, 2),
     ('Dhanmondi to Gulistan', 'Curzon Hall', 90.4010, 23.7270, 2), ('Dhanmondi to Gulistan', 'Gulistan', 90.4122, 23.7236, 3),
     ('Dhanmondi to Gulistan', 'Parliament', 90.3800, 23.7588, 3),
+    ('Airport and 300 Feet', 'Airport, Terminal 3', 90.41338, 23.84309, 1), ('Airport and 300 Feet', 'Airport, Terminals 1 and 2', 90.40674, 23.84747, 1),
+    ('Airport and 300 Feet', 'Airport Railway Station', 90.4076, 23.8519, 4), ('Airport and 300 Feet', 'Khilkhet', 90.4197, 23.8300, 4),
+    ('Airport and 300 Feet', 'Kuril Bishwa Road', 90.4213, 23.8195, 4), ('Airport and 300 Feet', '300 Feet, start', 90.4262, 23.8262, 6),
+    ('Airport and 300 Feet', '300 Feet, first underpass', 90.4435, 23.8296, 6), ('Airport and 300 Feet', '300 Feet, Balu Bridge', 90.4750, 23.8365, 6),
+    ('Airport and 300 Feet', '300 Feet, Purbachal', 90.4930, 23.8373, 6), ('Airport and 300 Feet', 'Kanchan Bridge', 90.5440, 23.8353, 4),
+    ('Airport and 300 Feet', 'Banani', 90.4008, 23.7935, 4), ('Airport and 300 Feet', 'Mohakhali', 90.3995, 23.7781, 4),
     ('Keraniganj', 'Ghatarchar', 90.3385, 23.7365, 3), ('Keraniganj', 'Ati Bazar', 90.3340, 23.7308, 3), ('Keraniganj', 'Kholamora', 90.3575, 23.7143, 3),
     ('Keraniganj', 'Konakhola', 90.3450, 23.6982, 3), ('Keraniganj', 'Kadamtali', 90.3982, 23.7010, 4), ('Keraniganj', 'Babubazar Bridge', 90.4010, 23.7075, 4),
     ('Keraniganj', 'Jatrabari', 90.4345, 23.7100, 4), ('Keraniganj', 'Postogola Bridge', 90.4275, 23.6875, 4),
@@ -90,7 +104,7 @@ def fetch():
     from rasterio.enums import Resampling
     from rasterio.warp import transform
     os.makedirs(CACHE, exist_ok=True)
-    w, s, e, n = 90.225, 23.340, 90.450, 23.860
+    w, s, e, n = 90.225, 23.340, 90.575, 23.900
     s3 = fs.S3FileSystem(anonymous=True, region='us-west-2')
     for theme, kind in [('transportation', 'segment'), ('buildings', 'building'), ('base', 'water'), ('base', 'land_use'), ('base', 'land'), ('base', 'infrastructure')]:
         d = ds.dataset(f'overturemaps-us-west-2/release/{RELEASE}/theme={theme}/type={kind}/', filesystem=s3, format='parquet')
@@ -110,6 +124,9 @@ def fetch():
                     c, r = int(round((tx - x0) / res)), int(round((y1 - ty) / res)); r0, c0, r1, c1 = max(0, r), max(0, c), min(H, r + k), min(W, c + k)
                     out[r0:r1, c0:c1] = np.maximum(out[r0:r1, c0:c1], h[r0 - r:r1 - r, c0 - c:c1 - c])
     np.savez_compressed(os.path.join(CACHE, 'heights.npz'), h=out, x0=x0, y1=y1, res=res)
+
+
+def polyline(g): return [q for q in getattr(g, 'geoms', [g]) if q.geom_type == 'LineString']
 
 
 def rows(kind, area, columns=None):
@@ -148,6 +165,7 @@ def build():
     random.seed(7); area = box(*BOX); B = T(area); x0, z0, x1, z1 = B.bounds
     a, b, c, d = CITY; core = T(shapely.Polygon([(a, b), (c, b), (c, 23.742), (90.398, 23.742), (90.3925, 23.760), (90.386, 23.775), (90.386, d), (a, d)]))
     segments = rows('segment', area, ['geometry', 'names', 'subtype', 'class', 'connectors', 'level_rules', 'access_restrictions'])
+    hundred = Hundred(T, segments); infra = rows('infrastructure', area, ['geometry', 'names', 'subtype', 'class', 'source_tags']); port = Airport(T, infra); shapely.prepare(port.field); shapely.prepare(port.solid)
     express = unary_union([T(r['g']) for r in segments if r['class'] == 'motorway' and r['g'].centroid.y < 23.703])
     core = unary_union([core, express.simplify(8).buffer(EXPRESSWAY, quad_segs=3)] + [T(LineString(w[1:])).buffer(w[0], quad_segs=3) for w in WAYS]).intersection(B)
     around = unary_union([core.buffer(1200, quad_segs=2), T(box(*CITY))]).intersection(B); shapely.prepare(core); shapely.prepare(around)
@@ -177,6 +195,7 @@ def build():
         if L < 1: continue
         if r['subtype'] == 'rail' and r['class'] in ('subway', 'light_rail', 'monorail') and lv:
             rails += [(q, 0) for q in getattr(g.intersection(B), 'geoms', [g.intersection(B)]) if q.geom_type == 'LineString']
+        if r['subtype'] == 'rail' and r['class'] == 'standard_gauge' and r['g'].bounds[3] > 23.76: rails += [(q, 2) for q in polyline(g.intersection(core.intersection(T(box(90.38, 23.765, 90.43, 23.88)))))]
         if r['subtype'] == 'rail' and 'পদ্মা' in str((r['names'] or {}).get('primary')): rails += [(q, 1) for q in getattr(g.intersection(B), 'geoms', [g.intersection(B)]) if q.geom_type == 'LineString']
         if r['subtype'] != 'road' or r['class'] not in WIDTH: continue
         if r['class'] in ('service', 'residential', 'living_street', 'unclassified') and not core.intersects(g) or not around.intersects(g): continue
@@ -193,15 +212,21 @@ def build():
             deck = max([v for t, v in lv if t[0] - 1e-6 <= (a + b) / 2 <= t[1] + 1e-6], default=0)
             whole = substring(g, a, b, normalized=True).simplify(.35)
             if not around.contains(whole): whole = whole.intersection(around)
+            if RANK.get(r['class'], 1) < 3 and port.field.intersects(whole): whole = whole.difference(port.field)
             for q in getattr(whole, 'geoms', [whole]):
                 if q.geom_type != 'LineString' or q.length < 1: continue
                 bank = 0 if deck else BANK.get(nm, 0) or (RAISED if wayside.contains(q) else 0)
-                c = list(shapely.segmentize(q, 12 if deck or not bank and wayside.intersects(q) else 25 if bank or RANK.get(r['class'], 1) >= 4 else 60).coords)
+                c = list(shapely.segmentize(q, 12 if deck or nm in NORTH or not bank and wayside.intersects(q) else 25 if bank or RANK.get(r['class'], 1) >= 4 else 60).coords)
                 if ow < 0: c = c[::-1]
                 for p, t in zip(c, c[1:]):
                     i, j = node(p), node(t)
                     if i != j: edges.append([i, j, r['class'], RANK.get(r['class'], 1), abs(ow), min(deck, 2), names.index(nm), si, bank])
     # keep the largest connected street network
+    # two village lanes pass under the Balu bridge, where the game has no height for them; the bump of Airport Road at the terminal is no bridge
+    at = lambda q, x, z, r: math.hypot((nodes[q[0]][0] + nodes[q[1]][0]) / 2 - x, (nodes[q[0]][1] + nodes[q[1]][1]) / 2 - z) < r
+    edges = [q for q in edges if not (q[3] == 2 and at(q, -11797, 9463, 34) and abs(nodes[q[0]][0] - nodes[q[1]][0]) < 3)]
+    for q in edges:
+        if q[3] == 6 and q[5] == 1 and at(q, -4196, 10333, 95): q[5] = 0
     adj = [[] for _ in nodes]
     for k, q in enumerate(edges): adj[q[0]].append(k); adj[q[1]].append(k)
     seen, best = [0] * len(nodes), []
@@ -216,6 +241,7 @@ def build():
         if len(comp) > len(best): best = comp
     remap = {o: i for i, o in enumerate(best)}
     edges = [[remap[q[0]], remap[q[1]]] + q[2:] for q in edges if q[0] in remap]; nodes = [nodes[o] for o in best]
+    hundred.fix(nodes, edges, names)
     # a street that meets a raised road first stays level until it has left that road, then it goes down
     high = {i for q in edges if q[8] for i in q[:2]}
     for q in list(edges):
@@ -354,10 +380,11 @@ def build():
         c = c.difference(unary_union([seglines[i].buffer(half[i] + .8) for i in other_way])) if other_way else c
         for p in getattr(c, 'geoms', [c]):
             if p.geom_type == 'LineString' and p.length > 3: medians.append((p, .24, s))
+    hundred.widths(nodes, edges, half)
     ground = np.where(deck == 0)[0]; gt = STRtree(seglines[ground])
     for k in q0:
         o = other[k]
-        if o < 0: continue
+        if o < 0 or k in hundred.along or o in hundred.along: continue   # between those two lies the expressway
         w = gap[k] - half[k] - half[o]
         if w < .5: continue
         off = half[k] + w / 2; c = LineString([A[k] + R[k] * off, C[k] + R[k] * off])
@@ -367,6 +394,10 @@ def build():
         if (R[k][0], R[k][1]) < (0, 0): continue
         for p in getattr(c, 'geoms', [c]):
             if p.geom_type == 'LineString' and p.length > 2.5: medians.append((p, .28 if bridge[k] else min(w / 2 - .1, 5), k))
+    for k in sorted(hundred.main):   # the green strip between the expressway and its service road
+        c = shapely.line_interpolate_point(seglines[k], .5, normalized=True); s0 = hundred.axis.project(c)
+        if deck[k] or hundred.cut(s0): continue
+        w = (14.5 if half[k] > 6 else 11.5) - half[k] - .2; c = LineString([A[k] - R[k] * (half[k] + w / 2), C[k] - R[k] * (half[k] + w / 2)]); medians.append((c, w / 2, k))
     # ---- heights: bridges climb away from the ground at a drivable slope, banks fall to the streets around them
     wet = [T(r['g']) for r in rows('water', area) if r['class'] not in ('swimming_pool', 'wastewater', 'drain', 'ditch')]
     wet = [q for g in wet for q in (polys(g.buffer(0)) if 'Polygon' in g.geom_type else polys(g.buffer(3)) if 'Line' in g.geom_type else [])]
@@ -419,14 +450,40 @@ def build():
         t = min(dist[i] * .06 / PADMA['deck'], 1); r = .12; k = t if r <= t <= 1 - r else (t * t / r + r) / 2 if t < r else 1 - ((1 - t) ** 2 / r + r) / 2
         dist[i] = PADMA['deck'] * (k - r / 2) / (1 - r) / .06 + (1 if t >= 1 else 0)
     for i, q in enumerate(nodes): q[2] = float(min(max(top[i], Y[i]), dist[i] * .06) if top[i] else Y[i])
+    # a ramp that joins a higher flyover climbs to it evenly, and what passes over that ramp makes room for it
+    lift = np.array([q[2] for q in nodes]); before = lift.copy(); over = np.where((deck > 0) & ~bridge)[0]; ot = STRtree(seglines[over])
+    a, b = ot.query(seglines[over], predicate='crosses'); pairs = [(over[i], over[j]) for i, j in zip(a, b) if deck[over[i]] < deck[over[j]] and not set(edges[over[i]][:2]) & set(edges[over[j]][:2])]
+    def height(k, p): t = shapely.line_locate_point(seglines[k], p, normalized=True); return lift[edges[k][0]] * (1 - t) + lift[edges[k][1]] * t
+    for turn in range(4):
+        hq = [(-y, i) for i, y in enumerate(lift) if y > 7 and i not in onpadma]; heapq.heapify(hq)
+        while hq:
+            y, u = heapq.heappop(hq); y = -y
+            if y < lift[u]: continue
+            for k in adj[u]:
+                v = edges[k][0] + edges[k][1] - u; t = min(y - (.055 if deck[k] > 1 else .08) * Ln[k], dist[v] * .1)
+                if edges[k][5] and v not in onpadma and t > lift[v] + .05: lift[v] = t; heapq.heappush(hq, (-t, v))
+        raised = 0
+        for k, o in pairs:
+            if max(lift[i] - before[i] for i in edges[k][:2]) < .3: continue
+            p = shapely.intersection(seglines[k], seglines[o]).centroid; need = height(k, p) + 5.7 - height(o, p)
+            if need > .2:
+                raised += 1
+                for i in edges[o][:2]: lift[i] += need
+        print(raised, 'flyovers raised above a ramp')
+        if not raised: break
+    for q, y in zip(nodes, lift): q[2] = float(y)
+    print(int((lift > before + .05).sum()), 'points of ramps lifted, highest', lift.max().round(1))
     peak = collections.defaultdict(float)  # short culverts are nearly level
     for q in edges:
         if q[5]: peak[q[7]] = max(peak[q[7]], nodes[q[0]][2], nodes[q[1]][2])
     for k, (r, over) in spans.items():
         if big[k]: spans[r] = (r, True)
     for i in {i for k, q in enumerate(edges) if q[5] and (not spans[spans[k][0]][1] if k in spans else peak[q[7]] < 3.2) for i in q[:2]} - onpadma: nodes[i][2] = float(Y[i] + (nodes[i][2] - Y[i]) * .25)
+    hundred.heights(nodes, edges, Y)
     for i, q in enumerate(nodes):          # working traffic lights are rare: only where big named roads cross
         r = [edges[k] for k in adj[i]]; q[3] = int(len(r) >= 3 and len({t[6] for t in r if t[3] >= 4 and t[6]}) >= 2 and q[2] < .1 and q[1] > city and not any('Highway' in names[t[6]] for t in r))
+    for k in hundred.main | hundred.along:
+        for i in edges[k][:2]: nodes[i][3] = 0
     pos = [(i, q) for i, q in enumerate(nodes) if q[3]]
     for a, (i, q) in enumerate(pos):
         for j, t in pos[:a]:
@@ -447,7 +504,9 @@ def build():
     nature = rows('land', area)
     green += [q for r in nature if r['class'] in ('grassland', 'forest', 'wood', 'scrub', 'grass', 'wetland', 'heath') and 'Polygon' in r['g'].geom_type for q in polys(T(r['g']).buffer(0).intersection(B).simplify(.8))]
     trees = [T(r['g']) for r in nature if r['class'] == 'tree' and r['g'].geom_type == 'Point']
-    foot = lambda k: seglines[k].buffer(half[k] + 1.8 + 1.4 * max(nodes[edges[k][0]][2], nodes[edges[k][1]][2]), cap_style='round', quad_segs=2)
+    empty = unary_union([port.field, port.solid, hundred.water] + hundred.holes()); shapely.prepare(empty)
+    green = [p for q in green for p in (polys(q.difference(empty)) if empty.intersects(q) else [q])]; trees = [p for p in trees if not empty.intersects(p)]
+    foot = lambda k: seglines[k].buffer(half[k] + 1.8 + 1.4 * max(0, nodes[edges[k][0]][2], nodes[edges[k][1]][2]), cap_style='round', quad_segs=2)
     dry = unary_union([foot(k) for k in ground]); water = polys(unary_union(wet).intersection(B).buffer(-.3).simplify(.8).difference(dry.simplify(.4)).buffer(0))
     # ---- buildings with measured heights
     H = Heights().of(list(shapes)); W = STRtree(water); out = []; labels = []; garage = Point(*T(Point(*next(j[1:] for j in JOBS if j[0] == 'GARAGE'))).coords[0]).buffer(17)
@@ -468,6 +527,7 @@ def build():
     marks += [(q, T(Point(*q[2:4])).buffer(8, quad_segs=2)) for q in LANDMARKS if not q[1]]
     spare = STRtree([p.buffer(-3) for q, p in marks if q[1]] + [LineString([(p.centroid.x + math.cos(q[4]) * 62 * s, p.centroid.y - math.sin(q[4]) * 62 * s) for s in (-1, 1)]).buffer(27) for q, p in marks if q[0] == 3] +
                    [unary_union([p for q, p in marks if q[3] == 23.76234 or q[1] == LANDMARKS[1][1]]).convex_hull])
+    spare = STRtree(list(spare.geometries) + polys(empty))
     taken, flooded = set(spare.query(shapes, predicate='intersects')[0]), collections.defaultdict(list)
     for i, k in zip(*W.query(shapes, predicate='intersects')): flooded[i].append(water[k])
     for i, (r, g) in enumerate(zip(raw, shapes)):
@@ -495,7 +555,8 @@ def build():
     tracks = []
     for q, kind in rails:
         c = np.array(shapely.segmentize(q.simplify(.5), 30).coords); y = np.full(len(c), RAIL)
-        if kind:
+        if kind == 2: y[:] = 0
+        elif kind:
             if not q.intersects(around): continue
             c = c[shapely.intersects(around, shapely.points(c))]; p = shapely.points(c); d = shapely.distance(p, axis); s = shapely.line_locate_point(axis, p); y = np.maximum(RAIL, PADMA['rail'] - d * .008)
             on = (s > 0) & (s < axis.length); c[on] = shapely.get_coordinates(shapely.line_interpolate_point(axis, s[on])); y[on] = PADMA['rail']
@@ -514,7 +575,7 @@ def build():
     path = os.path.join(HERE, 'maps', 'dhaka.city')
     with open(path, 'wb') as f:
         P = lambda fmt, *a: f.write(struct.pack('<' + fmt, *a)); S = lambda t: (P('B', len(t)), f.write(t.encode('ascii', 'ignore')))
-        f.write(b'CITY'); P('ii4f', 3, 1, x0, z0, x1, z1); P('i', len(names)); [S(t) for t in names]
+        f.write(b'CITY'); P('ii4f', 4, 1, x0, z0, x1, z1); P('i', len(names)); [S(t) for t in names]
         P('i', len(nodes)); [P('fffB', *q) for q in nodes]
         P('i', len(edges)); [P('iifBBBH', q[0], q[1], half[k], q[3], q[4], q[5], q[6]) for k, q in enumerate(edges)]
         def squares(group):  # large areas are cut along the drawing cells of the game
@@ -532,7 +593,7 @@ def build():
         P('i', len(medians))
         for p, w, k in medians:
             (ax, az), (bx, bz) = p.coords[0], p.coords[-1]; e = edges[k]; t = [float(np.clip(((x - A[k][0]) * D[k][0] + (z - A[k][1]) * D[k][1]) / Ln[k], 0, 1)) for x, z in ((ax, az), (bx, bz))]
-            ya, yb = [nodes[e[0]][2] + (nodes[e[1]][2] - nodes[e[0]][2]) * u for u in t]; P('7fB', ax, ya, az, bx, yb, bz, w, int(deck[k]))
+            ya, yb = [nodes[e[0]][2] + (nodes[e[1]][2] - nodes[e[0]][2]) * u for u in t]; P('7fB', ax, ya, az, bx, yb, bz, w, int(deck[k] > 0 or edges[k][5] > 0))
         P('i', len(fills)); f.write(fills.astype('<f4').tobytes())
         P('i', len(labels)); [(P('i', i), S(t)) for i, t in labels]
         P('i', len(trees)); [P('ff', p.x, p.y) for p in trees]
@@ -547,6 +608,13 @@ def build():
             c = p.centroid if not q[2] else T(Point(*q[2:4])); P('B4f', q[0], c.x, c.y, q[4], q[5]); ring = list(shapely.geometry.polygon.orient(p).exterior.coords)[:-1]
             P('i', len(ring)); [P('ff', *t) for t in ring]; t = triangles(p); P('i', len(t)); f.write(np.asarray(t, '<f4').tobytes())
             b = rects(p) if q[0] == 1 else []; P('i', len(b)); [P('5f', *t) for t in b]
+        # ---- missing pieces of ground, footbridges, and the airport
+        holes = hundred.cuts(); P('i', len(holes)); [P('B10f', *t) for t in holes]
+        walks = hundred.footbridges(segments); P('i', len(walks)); [P('4f', *a, *b) for a, b in walks]
+        pave = [(k, triangles(p)) for k, g in port.paving() for q in polys(g) for p in squares([q])]; n = sum(len(t) // 3 if t.ndim == 2 and t.shape[1] == 2 else len(t) for k, t in pave); P('i', n)
+        for k, t in pave: [P('B6f', k, *v) for v in np.asarray(t, '<f4').reshape(-1, 6)]
+        P('6f', *port.O, *port.d, *port.n)
+        print(len(holes), 'pieces cut out of the ground,', n, 'triangles of runway and apron, airport at', *port.O.round(1))
     print(f'{x1 - x0:.0f} x {z1 - z0:.0f} m,', len(nodes), 'nodes,', len(edges), 'edges,', int((deck > 0).sum()), 'raised,', sum(q[3] for q in nodes), 'signals,', len(out), 'building boxes,', len(labels), 'names,',
           len(medians), 'dividers,', len(trees), 'trees,', len(rails), 'rails,', len(water), 'water,', len(green), 'green,', os.path.getsize(path) // 1024, 'KB')
     for c in ('trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living_street'):

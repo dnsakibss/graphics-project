@@ -3,7 +3,7 @@
 #pragma once
 #include "gfx.h"
 
-enum Act { ACT_FREE, ACT_PHONE, ACT_SIT, ACT_PEDAL, ACT_DRIVE };
+enum Act { ACT_FREE, ACT_PHONE, ACT_SIT, ACT_PEDAL, ACT_DRIVE, ACT_RIDE };
 struct Gait {  // how one person is moving right now
     float cycle = 0, speed = 0, clock = 0;  // place in the step cycle, metres per second, seconds alive
     float lean = 0, bank = 0;               // into a start or stop, and into a corner
@@ -12,6 +12,8 @@ struct Gait {  // how one person is moving right now
     float sight = 0;               // seen through this person's eyes: how far the gun is up in front of them
     bool mine = false, grips = false;
     V3 grip[2], pedals;            // where the hands hold the wheel, left and right, and the feet between them, in the person's own axes
+    V3 seat;                       // on a motorbike: the saddle
+    float foot = 0;                // and how far the left foot has come down to hold it up
     int act = ACT_FREE, hold = 0;  // hold: 0 one-hand tool or pistol, 1 long gun
     bool down = false;             // lying or falling: the points below decide the pose
     V3 pt[15], was[15];
@@ -28,4 +30,5 @@ float riseGait(Gait &g, V3 at);  // starts getting up and returns the way the pe
 void peopleFrame();              // once per picture: poses are worked out again
 void drawBody(const Look &l, const Gait &g, V3 at, float yaw, float dist, const void *who, bool shadow, bool noHead = false);
 V3 headOf(const Look &l, const Gait &g);  // the head's place in the person's own axes, or on the map after a fall
+bool headAt(const void *who, V3 &p, V3 &fwd, V3 &up);  // the middle of the head as drawBody left it, for a helmet
 bool handAt(const void *who, bool left, V3 &p, V3 &fwd, V3 &up);  // where drawBody left the hand, in the same axes

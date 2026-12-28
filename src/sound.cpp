@@ -237,8 +237,8 @@ struct Radio {
 static Radio *radio;
 
 // ---------- mixer ----------
-static LP lEng, lSkid, lTraf, lRain, lSea, lWind, lRadio;
-static float pEng, pSub, pIdle, pSir, pSirL, seaT, masterGain;
+static LP lEng, lSkid, lTraf, lRain, lSea, lWind, lJet, lRadio;
+static float pEng, pSub, pIdle, pSir, pSirL, pJet, seaT, masterGain;
 void soundRender(short *out, int frames) {
     while (rTail != rHead) {
         Req r = ring[rTail % 64];
@@ -257,13 +257,13 @@ void soundRender(short *out, int frames) {
     for (int i = 0; i < frames; i++) {
         const float g = .0006f;
         float *a = &cur.rpm, *b = &goal.rpm;
-        for (int k = 0; k < 9; k++) a[k] += (b[k] - a[k]) * g;
+        for (int k = 0; k < 11; k++) a[k] += (b[k] - a[k]) * g;
         cur.driving = goal.driving;
         cur.engine = goal.engine;
         masterGain += ((muted ? 0.f : goal.paused ? .12f : 1.f) - masterGain) * .0008f;
         float L = 0, R = 0;
         if (cur.rpm > .01f) {  // engine: firing pulses through a throttle-dependent filter
-            static const float BASE[C_TYPES] = {34, 29, 40, 24, 26, 29, 33, 31, 25, 32, 36, 30, 35, 36, 31, 46, 0, 17};
+            static const float BASE[C_TYPES] = {34, 29, 40, 24, 26, 29, 33, 31, 25, 32, 36, 30, 35, 36, 31, 46, 0, 17, 52, 60};
             float hz = BASE[cur.engine] * (1 + cur.rpm * 3.6f);
             pEng += hz / SR;
             pSub += hz * .5f / SR;
@@ -287,6 +287,13 @@ void soundRender(short *out, int frames) {
         float w = lWind.run(n, 300 + cur.speed * 16) * cur.speed * .009f;
         L += w;
         R += w;
+        if (cur.jet > .004f) {  // the roar of a jet, and the whine of its fans
+            float s = lJet.run(noise(), 260 + 900 * cur.jet) * cur.jet * 1.5f + (sn(pJet) * .5f + sn(pJet * 1.51f) * .3f) * cur.jet * .035f;
+            pJet += (900 + 900 * cur.jet) / SR;
+            if (pJet > 1000) pJet -= 1000;
+            L += s * (1 - .6f * std::max(0.f, cur.jetPan));
+            R += s * (1 + .6f * std::min(0.f, cur.jetPan));
+        }
         float tr = lTraf.run(noise(), 170) * (.10f + .45f * cur.traffic);
         L += tr;
         R += tr * .85f;

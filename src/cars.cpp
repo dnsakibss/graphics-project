@@ -2,6 +2,7 @@
 // shapes with the same proportions. CNGs, rickshaws and buses are always built here.
 #include "gfx.h"
 #include "render.h"
+#include "bikes.h"
 
 //                              name                      halfL  halfW  h     accel  top  grip  mass wheelZ wheelR
 const CarSpec SPEC[C_TYPES] = {{"Toyota Prius", 2.27f, .87f, 1.50f, 8.5f, 44, 9.0f, 1.1f, 1.37f, .33f},
@@ -21,7 +22,9 @@ const CarSpec SPEC[C_TYPES] = {{"Toyota Prius", 2.27f, .87f, 1.50f, 8.5f, 44, 9.
                                {"Honda CR-V", 2.30f, .93f, 1.68f, 9.0f, 47, 8.4f, 1.5f, 1.34f, .36f},
                                {"CNG auto-rickshaw", 1.33f, .65f, 1.72f, 5.0f, 17, 7.5f, 0.5f, 0.92f, .21f},
                                {"Cycle rickshaw", 1.30f, .52f, 1.95f, 3.4f, 9, 8.0f, 0.3f, 0.88f, .35f},
-                               {"City bus", 4.70f, 1.22f, 3.05f, 5.0f, 27, 7.0f, 5.0f, 2.60f, .48f}};
+                               {"City bus", 4.70f, 1.22f, 3.05f, 5.0f, 27, 7.0f, 5.0f, 2.60f, .48f},
+                               {"Bajaj Pulsar 150", 1.03f, .30f, 1.25f, 7.5f, 33, 8.5f, .30f, .66f, .30f},
+                               {"Yamaha R15", 1.00f, .28f, 1.15f, 10.f, 39, 9.0f, .30f, .665f, .305f}};
 
 struct Shape {
     // heights: rear end, rear deck, base of the windscreen, nose. z positions are fractions of half the length.
@@ -399,6 +402,7 @@ static void buildModern(int t) {
 V3 plateAt(int t, bool front) {  // middle of the number plate
     if (t == C_CNG) return front ? V3(0, .55f, 1.345f) : V3(0, .62f, -1.345f);
     if (t == C_BUS) return front ? V3(0, .62f, 4.73f) : V3(0, .80f, -4.73f);
+    if (isBike(t)) return front ? V3() : t == C_BIKE ? V3(0, .580f, -.978f) : V3(0, .620f, -.948f);
     if (t > C_LASTCAR) return V3();
     float w;
     if (hasCarModel(t)) return modelPlate(t, front, w);
@@ -705,6 +709,7 @@ void initCars() {
     buildCng();
     buildRickshaw();
     buildBus();
+    initBikes();
     wheelModel(carWheel, false);
     wheelModel(thinWheel, true);
 }
@@ -741,6 +746,10 @@ static void roofGear(int t) {  // what makes a taxi or a police car out of an or
 }
 void drawCarBody(int t, V3 paint, float steer, float roll, float dist) {
     const CarSpec &c = SPEC[t];
+    if (isBike(t)) {
+        drawBike(t, paint, steer, roll, dist);
+        return;
+    }
     if (hasCarModel(t)) {
         drawCarModel(t, paint, steer, roll, dist);
         if (t == C_TAXI || t == C_POLICE) roofGear(t);
@@ -779,9 +788,9 @@ void drawPlates(int t, const std::string &plate, float dist) {  // two lines, sp
         glColor3f(.03f, .03f, .03f);
     glLineWidth(clampf(9 / std::max(dist, 1.f), 1, 3) * std::max(lineScale, .5f));
     glNormal3f(0, 0, 1);
-    for (int e = 0; e < 2; e++) {
+    for (int e = isBike(t); e < 2; e++) {
         V3 p = plateAt(t, e == 0);
-        float half = .24f;
+        float half = isBike(t) ? .115f : .24f;
         if (hasCarModel(t)) modelPlate(t, e == 0, half);
         glPushMatrix();
         glTranslatef(0, p.y, p.z + (e ? -.004f : .004f));

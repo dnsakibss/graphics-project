@@ -22,5 +22,10 @@ struct Gauges {
 };
 void drawCockpit(const Car &c, const Gauges &g);   // inside the car's own axes
 void gripWheel(const Car &c, V3 grip[2], V3 &pedals);  // where the hands are, left and right, and the feet
+struct DeckView {
+    float speed, high, climb, yaw, pitch, roll, throttle, thrust, gear, flaps, steer, pull, night, side, lift;  // side: how far left of the middle the captain sits
+};
+void drawFlightDeck(const DeckView &d);  // around the captain's eyes, z forward
+void deckHands(const DeckView &d, V3 grip[2], V3 &pedals);
 float wipeAngle(float time);
 void drawDrops(const Car &c, float time, float rain);  // rain on the windscreen, in the map's axes

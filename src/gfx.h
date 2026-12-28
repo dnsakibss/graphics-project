@@ -29,7 +29,8 @@ extern GLuint tex[T_COUNT];
 
 enum CarType { C_COMPACT, C_SEDAN, C_SPORT, C_PICKUP, C_VAN, C_TAXI, C_POLICE, C_WAGON, C_SUV, C_CROSS, C_CIVIC, C_LUXURY,
                C_FIT, C_SWIFT, C_CRV, C_LASTCAR = C_CRV,  // ordinary cars end here
-               C_CNG, C_RICKSHAW, C_BUS, C_TYPES };
+               C_CNG, C_RICKSHAW, C_BUS, C_BIKE, C_RBIKE, C_TYPES };
+inline bool isBike(int t) { return t == C_BIKE || t == C_RBIKE; }
 struct CarSpec {
     const char *name;
     float halfL, halfW, height, accel, top, grip, mass, wheelZ, wheelR;

@@ -1,5 +1,6 @@
 // The inside of every vehicle, built in code to fit the windows measured on each car model.
 #include "cockpit.h"
+#include "bikes.h"
 #include "city.h"
 #include "render.h"
 #include "sound.h"
@@ -24,6 +25,8 @@ static const Cabin CABINS[C_TYPES] = {
     {1.05f, .725f, 1.60f, .575f, .72f, .60f, -1.0f},    // CNG
     {.90f, .60f, 1.90f, .20f, .60f, .45f, -.9f},        // rickshaw
     {1.36f, 4.68f, 2.50f, 4.68f, 1.45f, 1.19f, -4.6f},  // bus
+    {.90f, .60f, 1.90f, .20f, .60f, .30f, -.9f},        // motorbikes: open
+    {.90f, .60f, 1.90f, .20f, .60f, .30f, -.9f},
 };
 struct Style {
     V3 dash, lower, seat, trim;
@@ -55,6 +58,7 @@ V3 driverEye(int t) {
     const Cabin &k = CABINS[t];
     if (t == C_CNG) return V3(0, 1.36f, .06f);
     if (t == C_RICKSHAW) return V3(0, 1.58f, .06f);
+    if (isBike(t)) return V3(0, 1.52f, -.05f);
     if (t == C_BUS) return V3(-hand * .62f, 1.98f, 3.72f);
     if (!hasCabin(t)) return V3(0, SPEC[t].height * .5f + .42f, SPEC[t].halfL * .52f);
     return V3(-hand * k.side * .47f, std::min(k.topY - .125f, k.baseY + .31f), k.topZ - .40f);
@@ -1019,7 +1023,7 @@ static void wipers(int t, int hand, float angle) {
 }
 void drawDrops(const Car &c, float time, float rain) {
     int hand = driverSide();
-    if (rain < .05f || c.type == C_RICKSHAW || !hasCabin(c.type)) return;
+    if (rain < .05f || c.type == C_RICKSHAW || isBike(c.type) || !hasCabin(c.type)) return;
     Glass s(c.type);
     Blade b[2];
     int n = blades(c.type, hand, s, b);
@@ -1072,9 +1076,71 @@ void gripWheel(const Car &c, V3 grip[2], V3 &pedals) {
         grip[k] = p.wheel + V3(-x, y * std::cos(tilt), y * std::sin(tilt));
     }
 }
+static void bikeGauges(const Car &c, const Gauges &g) {
+    V3 at;
+    float tip, steer = bikeSteer(c.steerNow, c.speed());
+    bool sport = c.type == C_RBIKE;
+    char b[32];
+    bikeDial(c.type, steer, at, tip);
+    glPushMatrix();
+    glTranslatef(at.x, at.y, at.z);
+    glRotatef(steer * 180 / PI, 0, 1, 0);
+    glRotatef(tip, 1, 0, 0);
+    glRotatef(180, 0, 1, 0);
+    glPushMatrix();
+    float x = sport ? 0 : -.043f, w = sport ? .070f : .040f, h = sport ? .038f : .034f;  // the lit panel
+    tint(sport ? V3(.30f, .38f, .42f) : V3(.62f, .30f, .06f), MAT_PLAIN);
+    glow(true, mix(1.0f, .75f, g.night));
+    glBegin(GL_QUADS);
+    glNormal3f(0, 0, 1);
+    glVertex3f(x - w, -h, .0015f);
+    glVertex3f(x + w, -h, .0015f);
+    glVertex3f(x + w, h, .0015f);
+    glVertex3f(x - w, h, .0015f);
+    glEnd();
+    glColor3f(.02f, .02f, .025f);
+    pen(2.4f);
+    std::snprintf(b, sizeof b, "%d", (int)(c.speed() * 3.6f + .5f));
+    glTranslatef(0, 0, .0025f);
+    words(b, x, sport ? -.010f : -.006f, .026f);
+    pen(1.3f);
+    words("km/h", x + (sport ? .045f : 0), sport ? -.006f : -.020f, .008f);
+    std::snprintf(b, sizeof b, "%d:%02d", (int)g.clock, (int)(std::fmod(g.clock, 1.f) * 60));
+    words(b, x - (sport ? .045f : 0), sport ? -.030f : -.031f, .008f);
+    if (sport) {  // revs as a bar along the top
+        int n = 24, lit = (int)(clampf(g.rpm, 0, 1) * n + .5f);
+        glBegin(GL_QUADS);
+        for (int i = 0; i < lit; i++) {
+            if (i > 19) glColor3f(.75f, .05f, .03f);
+            float a = -.064f + i * .0054f;
+            glVertex3f(a, .022f, 0);
+            glVertex3f(a + .004f, .022f, 0);
+            glVertex3f(a + .004f, .033f, 0);
+            glVertex3f(a, .033f, 0);
+        }
+        glEnd();
+    }
+    glow(false);
+    glPopMatrix();
+    if (!sport) {
+        glTranslatef(.046f, 0, .002f);
+        dialFace(.042f);
+        glTranslatef(0, 0, .001f);
+        glow(true, mix(1.4f, .9f, g.night));
+        dialMarks(.042f, 12, 2, .80f);
+        glColor3f(1, .16f, .06f);
+        needle(.042f, g.rpm * .85f);
+        glow(false);
+    }
+    glPopMatrix();
+}
 void drawCockpit(const Car &c, const Gauges &g) {
     int t = c.type, hand = driverSide(), h = hand > 0;
     if (t == C_RICKSHAW || !hasCabin(t)) return;
+    if (isBike(t)) {
+        bikeGauges(c, g);
+        return;
+    }
     GLuint &list = lists[t][h];
     if (!list) {
         GLuint l = glGenLists(1);
@@ -1111,4 +1177,383 @@ void drawCockpit(const Car &c, const Gauges &g) {
     }
     drawRim(c, p, t == C_BUS);
     wipers(t, hand, g.wipe);
+}
+
+// ---------- the flight deck of an airliner ----------
+// The captain's eyes are at the origin, the middle of the aeroplane is side metres to the right (towards -x).
+static const float PANEL_TILT = 18;
+static void onPanel(float x, float y) {  // x to the right and y up as the captain sees it, z towards the captain
+    float down = -.37f - y;
+    glTranslatef(-x, y, .895f - down * std::tan(PANEL_TILT * PI / 180));
+    glRotatef(PANEL_TILT, 1, 0, 0);
+    glRotatef(180, 0, 1, 0);
+}
+static void plate(float x0, float y0, float x1, float y1, float z) {
+    glBegin(GL_QUADS);
+    glNormal3f(0, 0, 1);
+    glVertex3f(x0, y0, z);
+    glVertex3f(x1, y0, z);
+    glVertex3f(x1, y1, z);
+    glVertex3f(x0, y1, z);
+    glEnd();
+}
+static void beam(V3 a, V3 b, V3 half) {  // a straight bar with a flat section
+    V3 p[8];
+    for (int i = 0; i < 8; i++) {
+        V3 m = i < 4 ? a : b;
+        int k = i % 4;
+        p[i] = m + V3(half.x * (k == 0 || k == 3 ? -1 : 1), half.y * (k < 2 ? -1 : 1), half.z * (k == 0 || k == 2 ? 1 : -1));
+    }
+    glBegin(GL_QUADS);
+    for (int i = 0; i < 4; i++) quadOut(p[i], p[(i + 1) % 4], p[(i + 1) % 4 + 4], p[i + 4], (a + b) * .5f);
+    glEnd();
+}
+static void deckShell(float side) {
+    const V3 GREYISH(.33f, .34f, .355f), DARK(.075f, .078f, .085f), PANEL(.235f, .225f, .205f);
+    float M = -side, W = side + .80f;
+    tint(DARK, MAT_PLAIN);
+    block(V3(M, -.315f, 1.00f), V3(W - .10f, .028f, .17f), .02f);  // glare shield
+    tint(PANEL, MAT_PLAIN);
+    glBegin(GL_QUADS);  // instrument panel, walls, floor and ceiling
+    quadOut(V3(M - W, -.36f, .90f), V3(M + W, -.36f, .90f), V3(M + W, -.92f, .72f), V3(M - W, -.92f, .72f), V3(M, -.6f, 2));
+    quadOut(V3(M - W, -.92f, .72f), V3(M + W, -.92f, .72f), V3(M + W, -1.25f, .95f), V3(M - W, -1.25f, .95f), V3(M, -.9f, 2));
+    glColor3f(.10f, .10f, .11f);
+    quadOut(V3(M - W, -1.25f, 1), V3(M + W, -1.25f, 1), V3(M + W, -1.25f, -2), V3(M - W, -1.25f, -2), V3(M, -3, 0));
+    glColor3f(GREYISH.x, GREYISH.y, GREYISH.z);
+    for (int k = -1; k <= 1; k += 2) {
+        float x = M + k * W;
+        quadOut(V3(x, -1.25f, 1.2f), V3(x, -1.25f, -2), V3(x, -.27f, -2), V3(x, -.27f, 1.2f), V3(x + k, -.8f, 0));
+        quadOut(V3(x, -.27f, -.35f), V3(x, -.27f, -2), V3(x - k * .22f, .60f, -2), V3(x - k * .22f, .60f, -.35f), V3(x + k, 0, -1));
+        quadOut(V3(x, -.27f, 1.2f), V3(x, -.27f, -.35f), V3(x - k * .10f, -.29f, -.35f), V3(x - k * .10f, -.29f, 1.2f), V3(x, -1, 0));  // sill
+    }
+    quadOut(V3(M - W, .60f, -2), V3(M + W, .60f, -2), V3(M + W, .60f, .30f), V3(M - W, .60f, .30f), V3(M, 2, 0));
+    quadOut(V3(M - W, .60f, .30f), V3(M + W, .60f, .30f), V3(M + W * .72f, .40f, .66f), V3(M - W * .72f, .40f, .66f), V3(M, 2, .5f));
+    quadOut(V3(M - W, -1.25f, -2), V3(M + W, -1.25f, -2), V3(M + W, .60f, -2), V3(M - W, .60f, -2), V3(M, 0, -3));
+    glEnd();
+    tint(V3(.22f, .225f, .235f), MAT_PLAIN);  // window posts
+    beam(V3(M, -.30f, 1.16f), V3(M, .42f, .66f), V3(.026f, .01f, .03f));
+    for (int k = -1; k <= 1; k += 2) {
+        V3 low(M + k * (side + .62f), -.30f, .92f), top(M + k * (W * .72f), .42f, .58f);
+        beam(low, top, V3(.034f, .01f, .04f));
+        beam(top, V3(M + k * (W - .18f), .56f, -.35f), V3(.03f, .035f, .01f));
+        beam(V3(M + k * W, -.28f, -.30f), V3(M + k * (W - .20f), .58f, -.35f), V3(.03f, .01f, .05f));
+        beam(V3(M + k * W, -.28f, .28f), V3(M + k * (W - .20f), .52f, .16f), V3(.02f, .01f, .03f));
+    }
+    beam(V3(M - W * .72f, .42f, .62f), V3(M + W * .72f, .42f, .62f), V3(.01f, .035f, .04f));
+    tint(V3(.18f, .18f, .185f), MAT_PLAIN);  // centre pedestal and the panel overhead
+    block(V3(M, -.93f, .28f), V3(.19f, .13f, .46f), .03f);
+    tint(V3(.14f, .14f, .145f), MAT_PLAIN);
+    glPushMatrix();
+    glTranslatef(M, .55f, .22f);
+    glRotatef(-14, 1, 0, 0);
+    block(V3(0, 0, 0), V3(.34f, .03f, .38f), .015f);
+    for (int i = 0; i < 7; i++)
+        for (int j = 0; j < 8; j++) {
+            float x = (i - 3) * .092f, z = (j - 3.5f) * .09f;
+            glColor3f(.24f, .24f, .245f);
+            block(V3(x, -.031f, z), V3(.036f, .004f, .034f), .003f);
+            glColor3f(.62f, .63f, .64f);
+            if ((i * 3 + j) % 4)
+                block(V3(x, -.042f, z), V3(.005f, .010f, .005f), .002f);
+            else
+                block(V3(x, -.038f, z), V3(.014f, .006f, .014f), .004f);
+        }
+    glPopMatrix();
+    tint(V3(.10f, .10f, .105f), MAT_PLAIN);  // mode control panel under the glare shield
+    block(V3(M, -.335f, .815f), V3(.46f, .042f, .03f), .012f);
+    tint(V3(.55f, .56f, .57f), MAT_CHROME);
+    for (int i = 0; i < 5; i++) {
+        glPushMatrix();
+        glTranslatef(M + (i - 2) * .17f, -.352f, .785f);
+        glRotatef(180, 0, 1, 0);
+        ring(.010f, .004f, 14, 6);
+        disc(.012f, .008f, 14);
+        glPopMatrix();
+    }
+    tint(V3(.02f, .02f, .022f), MAT_PLAIN);  // frames of the five screens
+    for (int i = 0; i < 5; i++) {
+        glPushMatrix();
+        onPanel(side + (i - 2) * .345f, -.55f);
+        block(V3(0, 0, .004f), V3(.166f, .127f, .010f), .008f);
+        glPopMatrix();
+    }
+    for (int k = -1; k <= 1; k += 2) {  // seats
+        tint(V3(.13f, .14f, .17f), MAT_CLOTH);
+        if (k < 0) block(V3(M * 2, -.38f, -.32f), V3(.24f, .44f, .07f), .06f);
+        block(V3(M + k * side, -.86f, -.08f), V3(.25f, .07f, .24f), .05f);
+    }
+}
+static void ground(float w, float h, float roll, float at) {  // the part of a screen below the horizon
+    V3 in[4] = {V3(-w, -h, 0), V3(w, -h, 0), V3(w, h, 0), V3(-w, h, 0)}, up(std::sin(roll), std::cos(roll), 0);
+    glBegin(GL_POLYGON);
+    for (int i = 0; i < 4; i++) {
+        V3 a = in[i], b = in[(i + 1) % 4];
+        float da = dot(a, up) - at, db = dot(b, up) - at;
+        if (da <= 0) glVertex3f(a.x, a.y, .0008f);
+        if ((da <= 0) != (db <= 0)) {
+            V3 m = mix(a, b, da / (da - db));
+            glVertex3f(m.x, m.y, .0008f);
+        }
+    }
+    glEnd();
+}
+static void line(float x0, float y0, float x1, float y1, float z = .0014f) {
+    glVertex3f(x0, y0, z);
+    glVertex3f(x1, y1, z);
+}
+static void primaryDisplay(const DeckView &d) {
+    char b[32];
+    glColor3f(.006f, .007f, .010f);
+    plate(-.155f, -.115f, .155f, .115f, 0);
+    glPushMatrix();
+    glTranslatef(-.012f, .012f, .0004f);
+    const float w = .066f, h = .072f, K = .30f;  // metres on the screen for a radian
+    glColor3f(.04f, .30f, .72f);
+    plate(-w, -h, w, h, 0);
+    glColor3f(.36f, .19f, .05f);
+    ground(w, h, d.roll, -d.pitch * K);
+    pen(1.4f);
+    glColor3f(.95f, .96f, .97f);
+    glBegin(GL_LINES);
+    V3 up(std::sin(d.roll), std::cos(d.roll), 0), al(up.y, -up.x, 0);
+    for (int i = -6; i <= 6; i++) {
+        float at = (i * 5 * PI / 180 - d.pitch) * K, half = i ? i % 2 ? .012f : .024f : .10f;
+        V3 m = up * at, p = m - al * half, q = m + al * half;
+        if (!i) p = V3(clampf(p.x, -w, w), p.y, 0), q = V3(clampf(q.x, -w, w), q.y, 0);
+        if (std::max(std::fabs(p.y), std::fabs(q.y)) < h && std::max(std::fabs(p.x), std::fabs(q.x)) <= w) line(p.x, p.y, q.x, q.y);
+    }
+    glEnd();
+    pen(3.2f);
+    glColor3f(.98f, .80f, .10f);
+    glBegin(GL_LINES);  // the aeroplane itself
+    line(-.040f, 0, -.016f, 0, .002f);
+    line(.040f, 0, .016f, 0, .002f);
+    line(-.016f, 0, -.016f, -.006f, .002f);
+    line(.016f, 0, .016f, -.006f, .002f);
+    line(-.002f, 0, .002f, 0, .002f);
+    glEnd();
+    glPopMatrix();
+    // speed and height on tapes, with the rate of climb and the heading
+    glColor3f(.07f, .08f, .10f);
+    plate(-.148f, -.062f, -.094f, .086f, .0004f);
+    plate(.070f, -.062f, .130f, .086f, .0004f);
+    pen(1.1f);
+    glColor3f(.80f, .82f, .84f);
+    float kmh = d.speed * 3.6f, H = d.high * 1;
+    for (int i = -3; i <= 3; i++) {
+        float v = (std::floor(kmh / 20) + i) * 20, y = .012f + (v - kmh) * .0011f, a = (std::floor(H / 50) + i) * 50, z = .012f + (a - H) * .00044f;
+        if (v >= 0 && std::fabs(y - .012f) < .066f && std::fabs(y - .012f) > .013f) std::snprintf(b, sizeof b, "%d", (int)v), words(b, -.100f, y - .004f, .009f, 1);
+        if (a >= 0 && std::fabs(z - .012f) < .066f && std::fabs(z - .012f) > .013f) std::snprintf(b, sizeof b, "%d", (int)a), words(b, .076f, z - .004f, .009f, -1);
+    }
+    glColor3f(.005f, .005f, .006f);
+    plate(-.150f, .001f, -.092f, .023f, .001f);
+    plate(.068f, .001f, .134f, .023f, .001f);
+    glColor3f(1, 1, 1);
+    pen(1.8f);
+    glPushMatrix();
+    glTranslatef(0, 0, .0016f);
+    std::snprintf(b, sizeof b, "%d", (int)kmh);
+    words(b, -.097f, .006f, .014f, 1);
+    std::snprintf(b, sizeof b, "%d", (int)H);
+    words(b, .073f, .006f, .014f, -1);
+    glColor3f(.95f, .20f, .60f);
+    pen(1.2f);
+    std::snprintf(b, sizeof b, "%d", (int)(d.lift * 3.6f / 10) * 10);
+    if (d.high < 60) words(b, -.121f, .094f, .010f);
+    glColor3f(.30f, .95f, .40f);
+    std::snprintf(b, sizeof b, "%+.0f m/s", d.climb);
+    words(b, .110f, -.078f, .009f);
+    int deg360 = ((int)(-d.yaw * 180 / PI) % 360 + 360) % 360;
+    std::snprintf(b, sizeof b, "HDG %03d", deg360);
+    words(b, -.012f, -.082f, .011f);
+    words(d.gear > .95f ? "GEAR DOWN" : d.gear < .05f ? "GEAR UP" : "GEAR MOVING", -.012f, -.102f, .008f);
+    glPopMatrix();
+}
+static void compassDisplay(const DeckView &d) {
+    glColor3f(.006f, .007f, .010f);
+    plate(-.155f, -.115f, .155f, .115f, 0);
+    pen(1.2f);
+    glColor3f(.85f, .87f, .88f);
+    glPushMatrix();
+    glTranslatef(0, -.075f, .001f);
+    glBegin(GL_LINES);
+    for (int i = -12; i < 12; i++) {
+        float a = i * PI / 12 * .5f, c = (i + 1) * PI / 24;
+        line(std::sin(a) * .15f, std::cos(a) * .15f, std::sin(c) * .15f, std::cos(c) * .15f);
+    }
+    for (int i = 0; i < 36; i++) {
+        float a = wrapPi(i * PI / 18 + d.yaw), in = i % 3 ? .143f : .136f;
+        if (std::fabs(a) < 1.4f) line(std::sin(a) * in, std::cos(a) * in, std::sin(a) * .15f, std::cos(a) * .15f);
+    }
+    glEnd();
+    for (int i = 0; i < 12; i++) {
+        float a = wrapPi(i * PI / 6 + d.yaw);
+        static const char *const NAME[] = {"N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"};
+        if (std::fabs(a) < .95f) words(NAME[i], std::sin(a) * .124f, std::cos(a) * .124f - .004f, .010f);
+    }
+    glColor3f(.95f, .20f, .75f);
+    glBegin(GL_LINES);
+    line(0, .02f, 0, .13f);
+    glEnd();
+    glColor3f(1, 1, 1);
+    glBegin(GL_LINE_LOOP);
+    glVertex3f(0, .014f, .002f);
+    glVertex3f(-.007f, -.004f, .002f);
+    glVertex3f(.007f, -.004f, .002f);
+    glEnd();
+    if (airfield.on) {  // the runway as seen from above, to find the way back
+        V3 p = airfield.at(0, 0);
+        float dx = p.x - G.pl.x, dz = p.z - G.pl.z, D = std::sqrt(dx * dx + dz * dz), range = std::max(4000.f, D * 1.25f), a = wrapPi(d.yaw - std::atan2(dx, dz)), k = .13f / range;
+        if (std::cos(a) > -.2f) {
+            V3 m(std::sin(a) * D * k, std::cos(a) * D * k, 0);
+            float r = d.yaw - std::atan2(airfield.u.x, airfield.u.z);
+            V3 u(std::sin(r) * std::max(.012f, 1600 * k), std::cos(r) * std::max(.012f, 1600 * k), 0);
+            glColor3f(.30f, .95f, .95f);
+            pen(3);
+            glBegin(GL_LINES);
+            line(m.x - u.x, m.y - u.y, m.x + u.x, m.y + u.y);
+            glEnd();
+        }
+        char b[32];
+        std::snprintf(b, sizeof b, "AIRPORT %.1f km", D / 1000);
+        pen(1.2f);
+        glColor3f(.30f, .95f, .95f);
+        words(b, -.145f, .172f, .009f, -1);
+    }
+    glPopMatrix();
+}
+static void engineDisplay(const DeckView &d) {
+    char b[32];
+    glColor3f(.006f, .007f, .010f);
+    plate(-.155f, -.115f, .155f, .115f, 0);
+    for (int k = 0; k < 2; k++) {
+        glPushMatrix();
+        glTranslatef(k ? .062f : -.062f, .045f, .001f);
+        float full = mix(5 * PI / 4, -PI / 4, 1.f), now = mix(5 * PI / 4, full, clampf(.18f + .80f * d.thrust, 0, 1)), want = mix(5 * PI / 4, full, clampf(.18f + .80f * d.throttle, 0, 1));
+        glColor3f(.16f, .18f, .20f);
+        glBegin(GL_TRIANGLE_FAN);
+        glVertex3f(0, 0, 0);
+        for (int i = 0; i <= 20; i++) {
+            float a = mix(5 * PI / 4, now, i / 20.f);
+            glVertex3f(std::cos(a) * .040f, std::sin(a) * .040f, 0);
+        }
+        glEnd();
+        pen(1.8f);
+        glColor3f(.92f, .93f, .94f);
+        glBegin(GL_LINE_STRIP);
+        for (int i = 0; i <= 30; i++) {
+            float a = mix(5 * PI / 4, full, i / 30.f);
+            glVertex3f(std::cos(a) * .042f, std::sin(a) * .042f, .001f);
+        }
+        glEnd();
+        glBegin(GL_LINES);
+        line(0, 0, std::cos(now) * .040f, std::sin(now) * .040f);
+        glColor3f(.30f, .95f, .95f);
+        line(std::cos(want) * .042f, std::sin(want) * .042f, std::cos(want) * .050f, std::sin(want) * .050f);
+        glEnd();
+        glColor3f(1, 1, 1);
+        std::snprintf(b, sizeof b, "%.1f", 20 + 80 * d.thrust);
+        words(b, .020f, .008f, .011f);
+        pen(1.1f);
+        words("N1", 0, -.056f, .009f);
+        glPopMatrix();
+    }
+    glPushMatrix();
+    glTranslatef(0, 0, .001f);
+    pen(1.3f);
+    glColor3f(.30f, .95f, .40f);
+    std::snprintf(b, sizeof b, "FLAPS %d", (int)(d.flaps * 30 + .5f));
+    words(b, -.062f, -.068f, .011f);
+    words(d.gear > .95f ? "GEAR DOWN" : d.gear < .05f ? "GEAR UP" : "GEAR ...", .062f, -.068f, .011f);
+    if (d.high > 5 && d.speed < d.lift * .82f) {
+        glColor3f(1, .25f, .05f);
+        words("STALL", 0, -.098f, .016f);
+    }
+    glPopMatrix();
+}
+static void yokeAt(const DeckView &d) {
+    glTranslatef(0, -.56f, .47f - d.pull * .055f);
+    glRotatef(24, 1, 0, 0);
+    glRotatef(d.steer * 48, 0, 0, 1);
+}
+static void yoke(const DeckView &d) {
+    glPushMatrix();
+    tint(V3(.07f, .07f, .075f), MAT_PLAIN);
+    rod(V3(0, -1.25f, .60f), V3(0, -.57f, .50f - d.pull * .055f), .032f);
+    yokeAt(d);
+    block(V3(0, 0, 0), V3(.075f, .035f, .028f), .016f);
+    for (int k = -1; k <= 1; k += 2) {
+        rod(V3(k * .06f, 0, 0), V3(k * .150f, -.012f, -.01f), .015f);
+        rod(V3(k * .150f, -.030f, -.01f), V3(k * .165f, .115f, -.02f), .0175f);
+        tint(V3(.70f, .05f, .04f), MAT_PLAIN);
+        block(V3(k * .165f, .122f, -.026f), V3(.008f, .006f, .007f), .003f);
+        tint(V3(.07f, .07f, .075f), MAT_PLAIN);
+    }
+    glPopMatrix();
+}
+void deckHands(const DeckView &d, V3 grip[2], V3 &pedals) {
+    float a = d.steer * 48 * PI / 180, t = 24 * PI / 180;
+    for (int k = 0; k < 2; k++) {
+        V3 p(k ? -.158f : .158f, .045f, -.016f);
+        p = V3(p.x * std::cos(a) - p.y * std::sin(a), p.x * std::sin(a) + p.y * std::cos(a), p.z);
+        p = V3(p.x, p.y * std::cos(t) - p.z * std::sin(t), p.y * std::sin(t) + p.z * std::cos(t));
+        grip[k] = p + V3(0, -.56f, .47f - d.pull * .055f);
+    }
+    pedals = V3(0, -1.10f, .72f);
+}
+void drawFlightDeck(const DeckView &d) {
+    static GLuint list = 0;
+    static float made = 0;
+    if (!list || made != d.side) {
+        GLuint l = list ? list : glGenLists(1);
+        glNewList(l, GL_COMPILE);
+        deckShell(d.side);
+        glEndList();
+        list = l;
+        made = d.side;
+    }
+    glCallList(list);
+    yoke(d);
+    for (int k = -1; k <= 1; k += 2) {  // thrust levers
+        glPushMatrix();
+        glTranslatef(-d.side + k * .032f, -.83f, .30f);
+        glRotatef(mix(-32.f, 26.f, d.throttle), 1, 0, 0);
+        tint(V3(.62f, .63f, .65f), MAT_CHROME);
+        block(V3(0, .06f, 0), V3(.007f, .075f, .012f), .004f);
+        tint(V3(.10f, .10f, .105f), MAT_PLAIN);
+        block(V3(0, .145f, 0), V3(.024f, .018f, .020f), .010f);
+        glPopMatrix();
+    }
+    useTex(0);
+    glow(true, mix(1.15f, .85f, d.night));
+    for (int i = 0; i < 5; i++) {
+        glPushMatrix();
+        onPanel(d.side + (i - 2) * .345f, -.55f);
+        glTranslatef(0, 0, .0155f);
+        if (i == 0 || i == 4)
+            primaryDisplay(d);
+        else if (i == 2)
+            engineDisplay(d);
+        else
+            compassDisplay(d);
+        glPopMatrix();
+    }
+    glPushMatrix();  // windows of the mode control panel
+    glTranslatef(-d.side, -.322f, .7835f);
+    glRotatef(180, 0, 1, 0);
+    char b[32];
+    for (int i = 0; i < 4; i++) {
+        glColor3f(.010f, .010f, .012f);
+        float x = (i - 1.5f) * .19f;
+        plate(x - .036f, -.012f, x + .036f, .014f, .0008f);
+        std::snprintf(b, sizeof b, i == 0 ? "%03d" : i == 1 ? "%03d" : i == 2 ? "%+03d" : "%05d", i == 0 ? (int)(d.speed * 3.6f) : i == 1 ? ((int)(-d.yaw * 180 / PI) % 360 + 360) % 360 : i == 2 ? (int)d.climb : (int)d.high);
+        glColor3f(.95f, .90f, .72f);
+        glPushMatrix();
+        glTranslatef(0, 0, .0014f);
+        pen(1.4f);
+        words(b, x, -.006f, .013f);
+        glPopMatrix();
+    }
+    glPopMatrix();
+    glow(false);
 }

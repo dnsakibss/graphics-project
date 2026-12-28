@@ -5,7 +5,7 @@
 #include "world.h"
 
 struct Input {
-    float fwd = 0, side = 0;
+    float fwd = 0, side = 0, pull = 0;  // pull: the nose of a plane up or down
     bool sprint = false, hand = false, jump = false, use = false, zap = false, horn = false,
          aim = false, reload = false;
 };
@@ -30,6 +30,7 @@ struct Car {
     float stuck = 0, reverse = 0, blocked = 0, honk = 0, wait = 0, cruise = 12;
     int jams = 0;
     bool occupied = false;
+    float thrown = 0, lying = 0;         // motorbikes: how hard the rider was hit, and the side it fell on
     float speed() const { return std::sqrt(vx * vx + vz * vz); }
     float fwdSpeed() const { return vx * std::sin(yaw) + vz * std::cos(yaw); }
 };
@@ -124,7 +125,8 @@ struct Game {
     float kick = 0;                      // recoil the camera still has to show
     bool aiming = false;
     int viewWalk = 0, viewDrive = 0;     // VIEW_THIRD, VIEW_FAR or VIEW_FIRST
-    bool firstPerson() const { return (pl.car >= 0 ? viewDrive : viewWalk) == 2 && mode != M_TITLE; }
+    bool firstPerson() const { return (pl.car >= 0 || fly >= 0 ? viewDrive : viewWalk) == 2 && mode != M_TITLE; }
+    int fly = -1;                        // the plane the player is flying
     int shop = -1;                       // the gun shop whose list is open
 };
 extern Game G;

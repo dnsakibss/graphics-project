@@ -14,6 +14,11 @@ std::vector<RailLine> railLines;
 std::vector<SpawnPlace> spawnPlaces;
 std::vector<Landmark> landmarks;
 std::vector<std::pair<int, std::string>> towerNames;
+std::vector<Cut> cuts;
+static std::vector<std::vector<int>> cutCells;
+std::vector<Footbridge> footbridges;
+std::vector<Paving> paving;
+Airfield airfield;
 float mapX0, mapZ0, mapX1, mapZ1, originX, originZ;
 
 struct Place {
@@ -72,6 +77,11 @@ void cityClear() {
     dividers.clear();
     fills.clear();
     railLines.clear();
+    cuts.clear();
+    cutCells.clear();
+    footbridges.clear();
+    paving.clear();
+    airfield.on = false;
     originX = originZ = 0;
     spawnPlaces.clear();
     landmarks.clear();
@@ -211,7 +221,7 @@ bool cityLoad(const std::string &path) {
     if (f.b.size() < 40 || std::memcmp(&f.b[0], "CITY", 4)) return false;
     f.p = 4;
     int version = f.get<int>();
-    if (version < 1 || version > 3) return false;
+    if (version < 1 || version > 4) return false;
     cityHand = f.get<int>() ? 1 : -1;
     mapX0 = f.get<float>();
     mapZ0 = f.get<float>();
@@ -288,7 +298,7 @@ bool cityLoad(const std::string &path) {
         for (int n = f.count(29); n > 0; n--) {
             float v[7];
             for (float &k : v) k = f.get<float>();
-            Divider d = {V3(v[0], v[1], v[2]), V3(v[3], v[4], v[5]), v[6], f.get<unsigned char>() != 0};
+            Divider d = {V3(v[0], v[1], v[2]), V3(v[3], v[4], v[5]), v[6], f.get<unsigned char>() != 0, 0};
             dividers.push_back(d);
         }
         for (int n = f.count(36); n > 0; n--) {
@@ -343,6 +353,37 @@ bool cityLoad(const std::string &path) {
             landmarks.push_back(m);
         }
     }
+    if (version > 3) {
+        for (int n = f.count(41); n > 0; n--) {
+            Cut c;
+            c.kind = f.get<unsigned char>();
+            float v[10];
+            for (float &k : v) k = f.get<float>();
+            c.l0 = V3(v[0], v[4], v[1]);
+            c.r0 = V3(v[2], v[4], v[3]);
+            c.l1 = V3(v[5], v[9], v[6]);
+            c.r1 = V3(v[7], v[9], v[8]);
+            cuts.push_back(c);
+        }
+        for (int n = f.count(16); n > 0; n--) {
+            float v[4];
+            for (float &k : v) k = f.get<float>();
+            Footbridge b = {V3(v[0], 0, v[1]), V3(v[2], 0, v[3])};
+            footbridges.push_back(b);
+        }
+        for (int n = f.count(25); n > 0; n--) {
+            Paving t;
+            t.kind = f.get<unsigned char>();
+            for (float &k : t.v) k = f.get<float>();
+            paving.push_back(t);
+        }
+        float v[6];
+        for (float &k : v) k = f.get<float>();
+        airfield.on = !paving.empty();
+        airfield.o = V3(v[0], 0, v[1]);
+        airfield.u = V3(v[2], 0, v[3]);
+        airfield.v = V3(v[4], 0, v[5]);
+    }
     if (f.bad || roads.empty() || places.empty() || streetNames.empty()) {
         cityClear();
         return false;
@@ -370,6 +411,19 @@ bool cityLoad(const std::string &path) {
         for (int x = cellAt(std::min(p[0].x, std::min(p[1].x, p[2].x)), mapX0, cw); x <= cellAt(std::max(p[0].x, std::max(p[1].x, p[2].x)), mapX0, cw); x++)
             for (int z = cellAt(std::min(p[0].z, std::min(p[1].z, p[2].z)), mapZ0, ch); z <= cellAt(std::max(p[0].z, std::max(p[1].z, p[2].z)), mapZ0, ch); z++)
                 fillCells[z * cw + x].push_back((int)i);
+    }
+    cutCells.assign(cuts.empty() ? 0 : cw * ch, std::vector<int>());
+    for (size_t i = 0; i < cuts.size(); i++) {
+        const V3 p[4] = {cuts[i].l0, cuts[i].r0, cuts[i].l1, cuts[i].r1};
+        float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+        for (const V3 &q : p) {
+            x0 = std::min(x0, q.x - 5);
+            x1 = std::max(x1, q.x + 5);
+            z0 = std::min(z0, q.z - 5);
+            z1 = std::max(z1, q.z + 5);
+        }
+        for (int x = cellAt(x0, mapX0, cw); x <= cellAt(x1, mapX0, cw); x++)
+            for (int z = cellAt(z0, mapZ0, ch); z <= cellAt(z1, mapZ0, ch); z++) cutCells[z * cw + x].push_back((int)i);
     }
     findCore();
     fillWater();
@@ -447,6 +501,18 @@ void cityShift(float dx, float dz) {
         for (V3 &p : m.ring) p = p + d;
         for (V3 &p : m.top) p = p + d;
     }
+    for (Cut &c : cuts)
+        for (V3 *p : {&c.l0, &c.r0, &c.l1, &c.r1}) *p = *p + d;
+    for (Footbridge &b : footbridges) {
+        b.a = b.a + d;
+        b.b = b.b + d;
+    }
+    for (Paving &t : paving)
+        for (int k = 0; k < 6; k += 2) {
+            t.v[k] += dx;
+            t.v[k + 1] += dz;
+        }
+    airfield.o = airfield.o + d;
     for (RouteField &f : fields) f.to = f.to + d;
     cityShiftView(dx, dz);
 }
@@ -532,11 +598,14 @@ int nearWay(float x, float z, float y, float yaw) {
     Way w = wayOf(e * 2);
     return e * 2 + (!w.e->oneway && w.dx * fx + w.dz * fz < 0 ? 1 : 0);
 }
+int lanesOf(const RoadEdge &e) {  // of a one-way street
+    return e.half >= 7 ? 4 : e.half >= 5.4f ? 3 : e.half >= 3.8f ? 2 : 1;
+}
 float laneOffset(int d, int lane) {
     Way w = wayOf(d);
     float h = w.half, o;
     if (w.e->oneway && !w.wrong) {
-        int n = h >= 5.4f ? 3 : h >= 3.8f ? 2 : 1;
+        int n = lanesOf(*w.e);
         o = h * ((2 * (lane % n) + 1.f) / n - 1) * .92f;
     } else if (w.wrong)
         o = h * .62f;
@@ -589,7 +658,39 @@ V3 cityPlace(const char *key) {
     p.y = 0;
     return p;
 }
+bool cutNear(float x, float z, float r, CutSpot &q) {
+    if (cutCells.empty() || x < mapX0 || z < mapZ0 || x > mapX1 || z > mapZ1) return false;
+    float best = r + 1e-3f;
+    bool ok = false;
+    for (int i : cutCells[cellAt(z, mapZ0, ch) * cw + cellAt(x, mapX0, cw)]) {
+        const Cut &c = cuts[i];
+        V3 a = (c.l0 + c.r0) * .5f, f = (c.l1 + c.r1) * .5f - a;
+        float t = ((x - a.x) * f.x + (z - a.z) * f.z) / (f.x * f.x + f.z * f.z);
+        if (t < -.02f || t > 1.02f) continue;
+        t = clampf(t, 0, 1);
+        V3 l = mix(c.l0, c.l1, t), n = mix(c.r0, c.r1, t) - l;
+        float w = std::sqrt(n.x * n.x + n.z * n.z), s = ((x - l.x) * n.x + (z - l.z) * n.z) / w, d = std::max(0.f, std::max(-s, s - w));
+        if (d >= best) continue;
+        best = d;
+        ok = true;
+        q.c = &c;
+        q.t = t;
+        q.s = s;
+        q.w = w;
+        q.floor = l.y;
+        q.side = V3(n.x / w, 0, n.z / w);
+    }
+    return ok;
+}
+bool terminalDeck(float x, float z, float gap, V3 *uv) {
+    if (!airfield.on) return false;
+    V3 d(x - airfield.o.x, 0, z - airfield.o.z), p(dot(d, airfield.u), 0, dot(d, airfield.v));
+    if (uv) *uv = p;
+    return p.x > 637 + gap && p.x < 1029 - gap && p.z > 1240 + gap && p.z < 1277 - gap;
+}
 bool cityWater(float x, float z) {
+    CutSpot q;
+    if (!cuts.empty() && cutNear(x, z, 0, q)) return q.c->kind == 1;
     int k = (int)((x - mapX0) / 4), j = (int)((z - mapZ0) / 4);
     return x > mapX0 && z > mapZ0 && k < ww && j < wh && wet[(size_t)j * ww + k];
 }
@@ -608,8 +709,36 @@ float roadGap(float x, float z, float top) {
             }
     return best;
 }
+Climb climbOf(const Footbridge &b, int part) {
+    const float H = 5.9f, RUN = 9.5f;
+    V3 f = norm(b.b - b.a), l(f.z, 0, -f.x), up(0, H, 0);
+    Climb c = {b.a + up, b.b + up, 1.25f};
+    if (part == 1) return c;
+    V3 e = part ? b.b + f * 1.2f : b.a - f * 1.2f;
+    float way = part ? 1.f : -1.f;
+    c.a = e + l * (way * (RUN + 1.2f));
+    c.b = e - l * (way * 1.2f) + up;
+    c.half = 1.2f;
+    return c;
+}
+std::vector<V3> footbridgeLegs(const Footbridge &b) {
+    std::vector<V3> v;
+    V3 f = norm(b.b - b.a), l(f.z, 0, -f.x);
+    float L = dist2d(b.a.x, b.a.z, b.b.x, b.b.z), last = -99;
+    for (float t = -.6f; t <= L + .7f; t += .6f) {
+        V3 p = b.a + f * t;
+        bool end = t < 0 || t > L;
+        if ((!end && (t - last < 11 || t > L - 6)) || roadGap(p.x, p.z, 5) < .5f || overCut(p.x, p.z) || cityWater(p.x, p.z)) continue;
+        for (int k = -1; k <= 1; k += 2) v.push_back(V3(p.x + l.x * k * .8f, 5.5f, p.z + l.z * k * .8f));
+        last = t;
+    }
+    return v;
+}
 float cityHeight(float x, float z, float y) {
-    float best = 0, land = 0;
+    float land = 0;
+    CutSpot q;
+    if (!cuts.empty() && cutNear(x, z, 0, q)) land = q.c->kind ? std::max(q.floor, -std::min(q.s, q.w - q.s) * .7f) : q.floor;
+    float best = land;
     for (int k : roadCells[cellAt(z, mapZ0, ch) * cw + cellAt(x, mapX0, cw)]) {
         const RoadEdge &e = roads[k];
         if (!e.deck && !e.bank) continue;
@@ -622,6 +751,18 @@ float cityHeight(float x, float z, float y) {
         }
         if (h > best && h <= y + 1.2f && dist2d(a.x + e.dx * t, a.z + e.dz * t, x, z) < e.half + .4f) best = h;
     }
+    V3 at;
+    if (y > TERMINAL_DECK - 1.2f && terminalDeck(x, z, 0, &at) && std::fabs(at.z - 1267) > 2.45f) best = std::max(best, TERMINAL_DECK);
+    for (const Footbridge &b : footbridges) {
+        if (y < -1 || std::fabs(b.a.x - x) + std::fabs(b.a.z - z) > 200) continue;
+        for (int i = 0; i < 3; i++) {
+            Climb c = climbOf(b, i);
+            V3 f = c.b - c.a;
+            float L = std::sqrt(f.x * f.x + f.z * f.z), t = ((x - c.a.x) * f.x + (z - c.a.z) * f.z) / L, h = mix(c.a.y, c.b.y, clampf(t / L, 0, 1));
+            if (t < 0 || t > L || std::fabs((x - c.a.x) * f.z - (z - c.a.z) * f.x) / L > c.half || h > y + 1.2f) continue;
+            best = std::max(best, h);
+        }
+    }
     if (!fillCells.empty())
         for (int k : fillCells[cellAt(z, mapZ0, ch) * cw + cellAt(x, mapX0, cw)]) {
             const V3 &a = fills[k].p[0], &b = fills[k].p[1], &c = fills[k].p[2];
@@ -633,6 +774,15 @@ float cityHeight(float x, float z, float y) {
         }
     return std::max(best, land);
 }
+bool cityBridge(float x, float z, float y) {  // a street that leaves the ground here to cross a cut
+    for (int k : roadCells[cellAt(z, mapZ0, ch) * cw + cellAt(x, mapX0, cw)]) {
+        const RoadEdge &e = roads[k];
+        if (e.deck != 1) continue;
+        float t = clampf((x - nodes[e.a].x) * e.dx + (z - nodes[e.a].z) * e.dz, 0, e.len);
+        if (std::fabs(deckY(e, t) - y) < 1.3f && dist2d(nodes[e.a].x + e.dx * t, nodes[e.a].z + e.dz * t, x, z) < e.half + .3f) return true;
+    }
+    return false;
+}
 bool cityEdges(float &x, float &z, float r, float y, V3 *n) {
     bool hit = false;
     if (x < mapX0 + 4 || x > mapX1 - 4 || z < mapZ0 + 4 || z > mapZ1 - 4) {
@@ -643,12 +793,38 @@ bool cityEdges(float &x, float &z, float r, float y, V3 *n) {
         hit = true;
     }
     y -= .4f;  // callers ask at bumper height
+    V3 at;
+    if (y > TERMINAL_DECK - 1 && y < TERMINAL_DECK + 3 && terminalDeck(x, z, 0, &at)) {  // glass on one side, a railing on the others
+        V3 to = at;
+        to.z = clampf(at.z, 1240.4f + r, 1276.9f - r);
+        if (std::fabs(at.z - 1267) > 2.6f) to.x = clampf(at.x, 637.1f + r, 1028.9f - r);
+        V3 d = to - at;
+        float l = len(d);
+        if (l < 1e-4f) return hit;
+        d = airfield.u * (d.x / l) + airfield.v * (d.z / l);
+        x += d.x * l;
+        z += d.z * l;
+        if (n) *n = d;
+        return true;
+    }
     float room = -1e9f, wx = 0, wz = 0, need = 0;
+    CutSpot q;
+    bool byCut = !cuts.empty() && cutNear(x, z, r, q) && q.floor < -.35f, inCut = byCut && q.s > 0 && q.s < q.w, bridge = false;
     for (int k : roadCells[cellAt(z, mapZ0, ch) * cw + cellAt(x, mapX0, cw)]) {
         const RoadEdge &e = roads[k];
         const RoadNode &a = nodes[e.a];
         float t = clampf((x - a.x) * e.dx + (z - a.z) * e.dz, 0, e.len), h = deckY(e, t), px = a.x + e.dx * t,
               pz = a.z + e.dz * t, d = dist2d(px, pz, x, z);
+        if (e.deck == 1 && h < .8f && inCut && std::fabs(h - y) < 1.3f && d < e.half + r) {  // a low bridge over a cut
+            bridge = true;
+            if (e.half - d > room) {
+                room = e.half - d;
+                wx = d > .01f ? (px - x) / d : 0;
+                wz = d > .01f ? (pz - z) / d : 0;
+                need = r - room;
+            }
+            continue;
+        }
         if (h < .5f || !e.deck) {  // a ground street next to the ramp opens the wall
             if (std::fabs(y - h) < 1.4f && d < e.half + r) room = 1e9f;
             continue;
@@ -675,6 +851,19 @@ bool cityEdges(float &x, float &z, float r, float y, V3 *n) {
         z += wz * need;
         if (n) *n = V3(wx, 0, wz);
         hit = true;
+    }
+    if (byCut && !bridge) {  // walls inside an underpass, a parapet or railing around it
+        float to = q.s;
+        if (inCut && q.c->kind == 0 && y < -.3f)
+            to = clampf(q.s, r, q.w - r);
+        else if (!inCut && y < 1 && y > q.floor + 1 && !cityBridge(x, z, y))
+            to = q.s <= 0 ? -r : q.w + r;
+        if (to != q.s) {
+            x += q.side.x * (to - q.s);
+            z += q.side.z * (to - q.s);
+            if (n) *n = q.side * (to > q.s ? 1.f : -1.f);
+            hit = true;
+        }
     }
     return hit;
 }

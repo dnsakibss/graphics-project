@@ -331,9 +331,9 @@ static void pose(const Look &l, const Gait &g, World &w) {
         return;
     }
     Pose p, q;
-    if (g.act == ACT_SIT || g.act == ACT_DRIVE || g.act == ACT_PEDAL) {
+    if (g.act == ACT_SIT || g.act == ACT_DRIVE || g.act == ACT_PEDAL || g.act == ACT_RIDE) {
         sampleSlow(clips[M_SIT], g.clock, p);
-        p.root = V3(0, .90f, 0);
+        p.root = g.act == ACT_RIDE ? g.seat + V3(0, .10f, 0) : V3(0, .90f, 0);
     } else {
         int a, c;
         float k;
@@ -361,12 +361,27 @@ static void pose(const Look &l, const Gait &g, World &w) {
             float a = g.cycle * 2 * PI + s * PI;
             reach(b, w, s ? B_RTHIGH : B_LTHIGH, V3(s ? -.11f : .11f, .28f + std::sin(a) * .17f, .33f + std::cos(a) * .17f), V3(s ? -.1f : .1f, .3f, 1), 1);
         }
+    if (g.act == ACT_RIDE) {
+        tilt(b, w, B_SPINE, X, g.lean * .60f);
+        tilt(b, w, B_SPINE1, X, g.lean * .40f);
+        tilt(b, w, B_NECK, X, -g.lean * .40f);
+        tilt(b, w, B_HEAD, X, -g.lean * .40f);
+        for (int s = 0; s < 2; s++) {
+            float side = s ? -1.f : 1.f;
+            reach(b, w, s ? B_RARM : B_LARM, g.grip[s] + (g.grips ? V3(side * .010f, .042f, -.070f) : V3()), V3(side * .9f, -.75f, -.25f), 1);
+            if (g.grips) hold(b, w, s == 1, norm(V3(-side * .10f, -.30f, .95f)), norm(V3(0, -.95f, -.30f)), 1);
+            V3 peg = g.pedals + V3(side * g.pedals.x, .095f, -.075f);
+            peg.x = side * g.pedals.x;
+            if (!s) peg = mix(peg, V3(.33f, .10f, g.pedals.z + .10f), g.foot);
+            reach(b, w, s ? B_RTHIGH : B_LTHIGH, peg, V3(side * .42f, .8f, 1), 1);
+        }
+    }
     if (g.act == ACT_PEDAL || g.act == ACT_DRIVE) {
         if (g.act == ACT_PEDAL) tilt(b, w, B_SPINE, X, .28f);
         for (int s = 0; s < 2; s++)
             if (!g.grips) reach(b, w, s ? B_RARM : B_LARM, V3(s ? -.27f : .27f, g.act == ACT_PEDAL ? 1.08f : 1.10f, g.act == ACT_PEDAL ? .56f : .44f), V3(s ? -.6f : .6f, -1, -.4f), 1);
     }
-    if (g.grips)
+    if (g.grips && g.act != ACT_RIDE)
         for (int s = 0; s < 2; s++) {
             V3 mid = (g.grip[0] + g.grip[1]) * .5f, out = norm(g.grip[s] - mid), f(0, .30f, .95f);
             reach(b, w, s ? B_RARM : B_LARM, g.grip[s] + out * .034f - f * .075f, V3(s ? -.7f : .7f, -1, -.2f), 1);
@@ -377,7 +392,7 @@ static void pose(const Look &l, const Gait &g, World &w) {
         tilt(b, w, B_PELVIS, Y, g.twist);
         tilt(b, w, B_SPINE1, Y, -g.twist);
     }
-    if (g.lean != 0) {
+    if (g.lean != 0 && g.act != ACT_RIDE) {
         tilt(b, w, B_PELVIS, X, g.lean * .55f);
         tilt(b, w, B_SPINE1, X, g.lean * .6f);
     }
@@ -687,6 +702,16 @@ void drawBody(const Look &l, const Gait &g, V3 at, float yaw, float dist, const 
     }
     if (!shadow) useTex(0);
     glPopMatrix();
+}
+bool headAt(const void *who, V3 &p, V3 &fwd, V3 &up) {
+    std::map<const void *, Drawn>::const_iterator i = drawn.find(who);
+    if (i == drawn.end()) return false;
+    const World &w = i->second.w;
+    Quat q = w.q[B_HEAD] * inv(bodies[0].br[B_HEAD]);
+    fwd = norm(turn(q, V3(0, 0, 1)));
+    up = norm(turn(q, V3(0, 1, 0)));
+    p = w.p[B_HEAD] + up * .085f + fwd * .015f;
+    return true;
 }
 bool handAt(const void *who, bool left, V3 &p, V3 &fwd, V3 &up) {
     std::map<const void *, Drawn>::const_iterator i = drawn.find(who);
