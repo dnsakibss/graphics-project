@@ -13,6 +13,8 @@ struct Gait {  // how one person is moving right now
     bool mine = false, grips = false;
     V3 grip[2], pedals;            // where the hands hold the wheel, left and right, and the feet between them, in the person's own axes
     V3 seat;                       // on a motorbike: the saddle
+    float side = 0;                // on a motorbike: its lean to the left, against which the head stays level
+    float low = 0;                 // crouching
     float foot = 0;                // and how far the left foot has come down to hold it up
     int act = ACT_FREE, hold = 0;  // hold: 0 one-hand tool or pistol, 1 long gun
     bool down = false;             // lying or falling: the points below decide the pose

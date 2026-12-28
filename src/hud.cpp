@@ -2,6 +2,7 @@
 #include "hud.h"
 #include "airport.h"
 #include "city.h"
+#include "sound.h"
 #include "flight.h"
 static const V3 AMBER(1, .72f, .25f), TEAL(.30f, .85f, .82f), CREAM(.98f, .95f, .88f), CORAL(1, .42f, .32f), VIOLET(.74f, .46f, 1);
 static float textW(const char *s, float size) {
@@ -240,25 +241,29 @@ static void wrapText(float x, float y, float size, const std::string &s, float m
 static void controls(float x, float y, float s) {
     static const char *K[][2] = {{"W A S D", "Walk, drive or fly (arrow keys fly too)"},
                                  {"Mouse", "Look around (arrow keys work too)"},
-                                 {"Shift", "Sprint"},
+                                 {"Left Shift", "Sprint"},
                                  {"Space", "Jump, climb a wall, or handbrake"},
-                                 {"E", "Enter or leave a car, bike or plane"},
-                                 {"Left click or F", "Fire"},
-                                 {"Right click or C", "Aim"},
-                                 {"1 to 6, or wheel", "Choose a weapon"},
-                                 {"X", "Reload"},
-                                 {"H / K", "Horn / headlights on or off"},
+                                 {"Left Ctrl", "Stealth mode"},
+                                 {"Right mouse", "Aim and lock on"},
+                                 {"Left mouse", "Fire"},
+                                 {"R", "Reload"},
+                                 {"T", "Take cover"},
+                                 {"Tab (hold)", "Weapon wheel, or 1 to 6"},
+                                 {"Caps Lock or X", "Special ability: slow motion"},
+                                 {"F", "Enter or leave a car, bike or plane"},
+                                 {"E", "Horn, or see the guns in a shop"},
+                                 {"Q (hold)", "Radio wheel, or dot and comma"},
+                                 {"C", "Look behind"},
+                                 {"H or K", "Headlights on or off"},
                                  {"M / N", "Map, GPS and landing / landing gear"},
                                  {"J", "Go to a place in the city"},
                                  {"V", "Camera: third or first person"},
-                                 {"R / U", "Radio / sound on or off"},
-                                  {"G", "Better graphics: fast, then full"},
-                                  {"T", "Skip ahead two hours"},
-                                 {"B", "Change the weather"},
+                                 {"G / B", "Better graphics / weather"},
+                                 {"Y / U", "Skip ahead two hours / sound on or off"},
                                  {"F3 / L", "Fps display / 60 fps limit on or off"},
                                  {"F11", "Full screen or window"},
                                  {"P or Esc", "Pause"}};
-    for (int i = 0; i < 20; i++) {
+    for (size_t i = 0; i < sizeof K / sizeof *K; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
@@ -304,10 +309,45 @@ static void scopeView(float W, float H) {
     rect(cx - .6f, cy + 10, 1.2f, R - 10, V3(), .9f);
     disc(cx, cy, 1.6f, CORAL, 1, 10);
 }
+static void pickWheel(float W, float H) {  // the weapons, or the radio stations
+    bool guns = G.wheel == W_GUNS;
+    int n = guns ? (int)G_KINDS : RADIO_KINDS;
+    float x = W / 2, y = H / 2, R = 236, r = 84, part = 2 * PI / n;
+    rect(0, 0, W, H, V3(.02f, .05f, .07f), .35f);
+    for (int i = 0; i < n; i++) {
+        float mid = PI / 2 - i * part, a0 = mid - part / 2 + .02f, a1 = mid + part / 2 - .02f;
+        bool at = i == G.wheelAt, own = !guns || G.pl.own[i];
+        V3 c = at ? V3(.16f, .42f, .46f) : V3(.05f, .08f, .10f);
+        glColor4f(c.x, c.y, c.z, at ? .92f : .74f);
+        glBegin(GL_QUAD_STRIP);
+        for (int k = 0; k <= 24; k++) {
+            float a = mix(a0, a1, k / 24.f);
+            glVertex2f(x + std::cos(a) * r, y + std::sin(a) * r);
+            glVertex2f(x + std::cos(a) * R, y + std::sin(a) * R);
+        }
+        glEnd();
+        if (at) arc(x, y, R + 5, a0, a1, 5, AMBER, 1);
+        float mx = x + std::cos(mid) * (R + r) / 2, my = y + std::sin(mid) * (R + r) / 2;
+        if (guns) {
+            float len = GUNS[i].muzzle + (i >= G_SHOTGUN ? .36f : i == G_SMG ? .30f : .05f), s = std::min(96 / len, 300.f);
+            gunIcon(i, mx - 48 + (len - GUNS[i].muzzle) * s, my, s);
+            char b[48];
+            if (own && i)
+                std::snprintf(b, sizeof b, "%d / %d", G.pl.mag[i], G.pl.ammo[i]);
+            else
+                std::snprintf(b, sizeof b, "%s", own ? "" : "not bought");
+            text(mx, my - 36, 11, b, own ? CREAM : CORAL, 1, 1);
+        } else
+            text(mx, my - 6, 14, radioName(i), CREAM, 1, 1);
+    }
+    disc(x, y, r - 5, V3(.04f, .06f, .08f), .85f);
+    wrapText(x, y + 2, 14, guns ? GUNS[G.wheelAt].name : radioName(G.wheelAt), 130, AMBER);
+    text(x, y - 26, 10, guns ? "Let go of Tab" : "Let go of Q", CREAM, .8f, 1);
+}
 static void gunCross(float x, float y) {
     float k = 5 + G.kick * 260 + GUNS[G.pl.gun].spread * (G.aiming ? 180 : 420) + len(V3(G.pl.vx, 0, G.pl.vz)) * 1.4f;
     for (int pass = 0; pass < 2; pass++) {
-        V3 c = pass ? CREAM : V3(.03f, .04f, .05f);
+        V3 c = pass ? G.lock >= 0 ? CORAL : CREAM : V3(.03f, .04f, .05f);
         float t = pass ? .8f : 1.8f, a = pass ? .95f : .5f;
         rect(x - k - 8, y - t, 8, 2 * t, c, a);
         rect(x + k, y - t, 8, 2 * t, c, a);
@@ -750,8 +790,10 @@ void drawHud(int w, int h, bool bigMap) {
         landingPanel(28, 272);
     else if (G.gps.on)
         gpsPanel(28, 272);
-    meter(28, 20, 92, G.pl.health / 100, V3(.42f, .85f, .48f));
-    meter(128, 20, 92, G.pl.energy / 100, TEAL);
+    meter(28, 20, 59, G.pl.health / 100, V3(.42f, .85f, .48f));
+    meter(95, 20, 58, G.pl.energy / 100, TEAL);
+    meter(161, 20, 59, G.pl.special, G.slowOn && std::fmod(G.modeTime, .2f) < .1f ? CREAM : AMBER);
+    if (G.pl.cover || G.pl.sneak) text(236, 20, 14, G.pl.cover ? "In cover" : "Stealth", TEAL);
     std::snprintf(b, sizeof b, "$%d", G.pl.cash);
     text(W - 28, H - 48, 26, b, V3(.62f, .95f, .62f), 1, -1);
     int hh = (int)G.clock, mm = (int)((G.clock - hh) * 60);
@@ -823,14 +865,14 @@ void drawHud(int w, int h, bool bigMap) {
         float x = W / 2, y = H / 2;
         glColor4f(1, 1, 1, .55f);
         disc(x, y, 2.2f, CREAM, .8f, 10);
-        arc(x, y, 9, 0, 2 * PI, 1.5f, TEAL, .6f);
+        arc(x, y, 9, 0, 2 * PI, G.lock >= 0 ? 3 : 1.5f, G.lock >= 0 ? CORAL : TEAL, G.lock >= 0 ? 1 : .6f);
     }
-    if (!G.prompt.empty()) {
+    if (!G.prompt.empty() && !G.wheel) {
         float tw = textW(G.prompt.c_str(), 16);
         rect(W / 2 - tw / 2 - 16, 168, tw + 32, 36, V3(.04f, .07f, .09f), .7f);
         text(W / 2, 180, 16, G.prompt.c_str(), CREAM, 1, 1);
     }
-    if (G.sayTime > 0) {
+    if (G.sayTime > 0 && !G.wheel) {
         text(W / 2, 128, 14, G.sayWho.c_str(), AMBER, 1, 1);
         wrapText(W / 2, 78, 17, G.sayText, std::min(620.f, W - 480), CREAM);
     }
@@ -854,10 +896,11 @@ void drawHud(int w, int h, bool bigMap) {
         text(W / 2, H / 2 - 40, 16, G.mode == M_CAUGHT ? cityOn ? "The traffic police want a word" : "The Harbor Patrol wants a word" : "Someone called the clinic",
              CREAM, 1, 1);
     }
+    if (G.wheel) pickWheel(W, H);
     if (G.mode == M_PAUSE) {
         rect(0, 0, W, H, V3(.03f, .08f, .11f), .84f);
         text(W / 2, H - 80, 40, "PAUSED", AMBER, 1, 1);
-        controls(W / 2 - 60, H - 116, 11.3f);
+        controls(W / 2 - 60, H - 112, 10.3f);
         if (!spawnPlaces.empty()) {
             rect(W - 28 - PB_W, H - 74, PB_W, PB_H, V3(.16f, .26f, .31f), 1);
             text(W - 28 - PB_W / 2, H - 63, 14, "Go to a place (J)", CREAM, 1, 1);
@@ -866,8 +909,8 @@ void drawHud(int w, int h, bool bigMap) {
         text(W / 2, 56, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
-        rect(W - 474, H - 632, 458, 470, V3(.04f, .07f, .09f), .72f);
-        controls(W - 330, H - 188, 11.5f);
+        rect(W - 474, H - 664, 458, 502, V3(.04f, .07f, .09f), .72f);
+        controls(W - 326, H - 186, 10.3f);
     }
     if (!speedText.empty()) {
         rect(W / 2 - 200, 6, 400, 26, V3(.04f, .07f, .09f), .72f);

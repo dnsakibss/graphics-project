@@ -7,7 +7,7 @@
 struct Input {
     float fwd = 0, side = 0, pull = 0;  // pull: the nose of a plane up or down
     bool sprint = false, hand = false, jump = false, use = false, zap = false, horn = false,
-         aim = false, reload = false;
+         aim = false, reload = false, enter = false, sneak = false, cover = false, special = false;
 };
 
 enum Ai { AI_PARKED, AI_TRAFFIC, AI_PATROL, AI_PLAYER, AI_VAN };
@@ -31,6 +31,7 @@ struct Car {
     float stuck = 0, reverse = 0, blocked = 0, honk = 0, wait = 0, cruise = 12;
     int jams = 0;
     bool occupied = false;
+    float tilt = 0, tiltV = 0;           // motorbikes: the lean to the left, and how fast it changes
     float thrown = 0, lying = 0;         // motorbikes: how hard the rider was hit, and the side it fell on
     float speed() const { return std::sqrt(vx * vx + vz * vz); }
     float fwdSpeed() const { return vx * std::sin(yaw) + vz * std::cos(yaw); }
@@ -75,6 +76,11 @@ struct Player {
     bool climb = false;                 // on a wall
     float mantle = 0, wallTop = 0;      // mantle: 0 to 1 while getting over the edge at the top
     V3 wall, ledge;                     // which way the wall looks, and where the last pull began
+    bool sneak = false;                 // stealth: low, slow and quiet
+    int cover = 0, coverCar = -1;       // 1 behind a wall, 2 behind the car coverCar
+    V3 coverN, peek;                    // away from the cover, and how far one leans out past its end
+    float coverTop = 0, coverSide = 0, leave = 0;
+    float special = 1;                  // what is left of the slow motion
 };
 enum Mode { M_TITLE, M_PLAY, M_PAUSE, M_CAUGHT, M_DOWN };
 struct Objective {
@@ -105,6 +111,7 @@ struct Gps {  // a place locked on the big map
     std::string street;
     int searches = 0;  // how often the player left the route
 };
+enum { W_GUNS = 1, W_RADIO = 2, LOCK_CAR = 100000 };
 struct Game {
     Mode mode = M_TITLE;
     float modeTime = 0, clock = 17.2f, time = 0, rain = 0, cloud = 0, fog = 0, shake = 0;
@@ -128,6 +135,12 @@ struct Game {
     V3 eye, ahead;                       // the camera: shots go where the cross points
     float kick = 0;                      // recoil the camera still has to show
     bool aiming = false;
+    int lock = -1;                       // aimed at by itself: a person, or LOCK_CAR and a car
+    float lockPull = 0;                  // moving the mouse uses this up and frees the aim
+    bool slowOn = false;                 // the special ability
+    float pace = 1;                      // of time: less than 1 in slow motion
+    int wheel = 0, wheelAt = -1;         // the wheel that is open, W_GUNS or W_RADIO, and the marked part
+    V3 wheelPull;                        // where the mouse has pulled the mark
     int viewWalk = 0, viewDrive = 0;     // VIEW_THIRD, VIEW_FAR or VIEW_FIRST
     bool firstPerson() const { return (pl.car >= 0 || fly >= 0 ? viewDrive : viewWalk) == 2 && mode != M_TITLE; }
     int fly = -1;                        // the plane the player is flying
