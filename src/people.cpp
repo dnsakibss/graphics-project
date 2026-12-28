@@ -376,6 +376,9 @@ static void pose(const Look &l, const Gait &g, World &w) {
         tilt(b, w, B_SPINE1, X, g.lean * .40f);
         tilt(b, w, B_NECK, X, -g.lean * .40f);
         tilt(b, w, B_HEAD, X, -g.lean * .40f);
+        tilt(b, w, B_SPINE, Z, -g.side * .16f);  // into the bend
+        tilt(b, w, B_NECK, Z, g.side * .30f);
+        tilt(b, w, B_HEAD, Z, g.side * .32f);
         for (int s = 0; s < 2; s++) {
             float side = s ? -1.f : 1.f;
             reach(b, w, s ? B_RARM : B_LARM, g.grip[s] + (g.grips ? V3(side * .010f, .042f, -.070f) : V3()), V3(side * .9f, -.75f, -.25f), 1);
@@ -383,7 +386,7 @@ static void pose(const Look &l, const Gait &g, World &w) {
             V3 peg = g.pedals + V3(side * g.pedals.x, .095f, -.075f);
             peg.x = side * g.pedals.x;
             if (!s) peg = mix(peg, V3(.33f, .10f, g.pedals.z + .10f), g.foot);
-            reach(b, w, s ? B_RTHIGH : B_LTHIGH, peg, V3(side * .42f, .8f, 1), 1);
+            reach(b, w, s ? B_RTHIGH : B_LTHIGH, peg, V3(side * (.42f + std::max(0.f, side * g.side) * .9f), .8f, 1), 1);  // the inner knee comes out
         }
     }
     if (g.act == ACT_PEDAL || g.act == ACT_DRIVE) {
@@ -416,6 +419,15 @@ static void pose(const Look &l, const Gait &g, World &w) {
             reach(b, w, s ? B_RTHIGH : B_LTHIGH, hip + V3(side * .04f, s ? -.62f : -.70f, s ? .22f : -.06f), V3(side * .1f, .2f, 1), k * .85f);
             reach(b, w, s ? B_RARM : B_LARM, sh + V3(side * .38f, -.16f, s ? -.10f : .22f), V3(side * .3f, -1, -.6f), k * .7f);
         }
+    }
+    if (g.low > .01f && g.act == ACT_FREE) {  // crouched: the same steps with bent legs, and the back forward
+        V3 f[2] = {w.p[B_LFOOT], w.p[B_RFOOT]};
+        for (int i = 0; i < BONES; i++) w.p[i] = w.p[i] + V3(0, -.34f * g.low, -.08f * g.low);
+        for (int s = 0; s < 2; s++) reach(b, w, s ? B_RTHIGH : B_LTHIGH, f[s], V3(s ? -.25f : .25f, .1f, 1), 1);
+        tilt(b, w, B_SPINE, X, .46f * g.low);
+        tilt(b, w, B_SPINE1, X, .16f * g.low);
+        tilt(b, w, B_NECK, X, -.24f * g.low);
+        tilt(b, w, B_HEAD, X, -.24f * g.low);
     }
     if (bend > 0) {  // the legs take the landing
         float d = .22f * std::sin(std::min(bend, 1.f) * PI * .5f);

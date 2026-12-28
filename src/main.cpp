@@ -34,7 +34,8 @@ static View rearLook;     // out of the back window
 static bool lookingBack;  // while the picture for the rear-view mirror is made
 static bool ownEyes() { return G.firstPerson() && airView <= 0; }
 static int insidePlane() { return G.fly >= 0 && ownEyes() ? G.fly : -1; }
-static bool inCabin() { return ownEyes() && G.pl.car >= 0; }
+static bool lookBack() { return keys['c'] && G.mode == M_PLAY && !bigMap && !botMode; }  // while C is held
+static bool inCabin() { return ownEyes() && G.pl.car >= 0 && !lookBack(); }
 
 static float greySky() {
     return std::max(G.rain, std::max(G.cloud * .85f, G.fog));
@@ -84,6 +85,7 @@ static Gait riderGait(const Car &c, bool pillion = false) {
         g.seat = bikeSeat(c.type, pillion);
         bikeHands(c.type, bikeSteer(c.steerNow, c.speed()), g.grip, g.pedals);
         g.lean = pillion ? .16f : c.type == C_RBIKE ? .62f : .30f;
+        g.side = -c.roll;
         if (pillion) {  // holds on to the rider's sides
             for (int k = 0; k < 2; k++) g.grip[k] = bikeSeat(c.type, false) + V3(k ? -.19f : .19f, .27f, .04f);
             g.pedals = g.pedals + V3(-.02f, .10f, -.29f);
@@ -130,6 +132,7 @@ static void planeView(float dt) {
     } else {
         yaw = wrapPi(yaw + wrapPi(f.yaw - yaw) * std::min(1.f, 2.6f * dt));
         float a = yaw + side, b = G.camPitch - f.pitch * .55f, cp = std::cos(b);
+        if (lookBack()) a += PI;
         view.fwd = V3(std::sin(a) * cp, -std::sin(b), std::cos(a) * cp);
         V3 mid = flyerPoint(f, V3(0, s.belly + s.bodyH * .75f, -s.length * .48f));
         camDist = s.length * (G.viewDrive == VIEW_FAR ? 1.75f : 1.12f);
@@ -182,11 +185,16 @@ static void ownView(float dt) {
         rearLook.fwd = carTurn(c, norm(V3(0, -.035f, -1)));
         rearLook.right = norm(cross(rearLook.fwd, view.up));
         rearLook.up = cross(rearLook.right, rearLook.fwd);
+        if (lookBack()) {  // from the tail
+            view.eye = carPoint(c, V3(0, SPEC[c.type].height * (isBike(c.type) ? 1.1f : .82f), -SPEC[c.type].halfL - .15f));
+            view.fwd = rearLook.fwd;
+        }
         return;
     }
     carWas = -1;
     float cp = std::cos(G.camPitch);
     view.fwd = V3(std::sin(G.camYaw) * cp, -std::sin(G.camPitch), std::cos(G.camYaw) * cp);
+    if (lookBack()) view.fwd = V3(-view.fwd.x, view.fwd.y, -view.fwd.z);
     V3 at(p.x, p.y + .12f, p.z);
     if (!havePeople()) {
         view.eye = at + V3(0, 1.58f, 0);
@@ -273,8 +281,10 @@ static void updateCamera(float dt) {
         } else {
         G.camYaw = wrapPi(G.camYaw);
         float cp = std::cos(G.camPitch), sp = std::sin(G.camPitch);
-        view.fwd = V3(std::sin(G.camYaw) * cp, -sp, std::cos(G.camYaw) * cp);
-        V3 r = rightOf(G.camYaw), focus(p.x, p.y + high, p.z);
+        float yaw = G.camYaw + (lookBack() ? PI : 0);
+        view.fwd = V3(std::sin(yaw) * cp, -sp, std::cos(yaw) * cp);
+        if (drive && isBike(G.cars[p.car].type)) view.up = norm(V3(0, 1, 0) - rightOf(yaw) * std::sin(G.cars[p.car].tilt) * (lookBack() ? -.14f : .14f));  // tips a little into the bend
+        V3 r = rightOf(yaw), focus(p.x, p.y + high, p.z);
         if (!drive) focus = focus + r * mix(.55f, .62f, aimZoom);
         if (insideBuilding(focus.x, focus.y, focus.z)) focus = V3(p.x, p.y + high, p.z);
         float d = dist;
@@ -400,7 +410,7 @@ static void drawSky(const Light &L) {
     glDisable(GL_BLEND);
 }
 static void placeCar(const Car &c) {
-    glTranslatef(c.x, c.y + (c.lying != 0 ? .17f * std::fabs(std::sin(c.roll)) : 0), c.z);
+    glTranslatef(c.x, c.y + (c.lying != 0 ? .17f : isBike(c.type) ? .05f : 0) * std::fabs(std::sin(c.roll)), c.z);  // round tyres
     glRotatef(deg(c.yaw), 0, 1, 0);
     glRotatef(deg(c.pitch), 1, 0, 0);
     glRotatef(deg(c.roll), 0, 0, 1);
@@ -1287,9 +1297,58 @@ static void changeView() {  // V: on foot over the shoulder or own eyes; in a ca
     G.noteTime = 2.5f;
     saveSettings();
 }
+// The wheels: weapons while Tab is held, radio stations while Q is. The mouse marks, letting go takes it.
+static double wheelSince = 0;
+static void openWheel(int kind) {
+    if (G.wheel) return;
+    G.wheel = kind;
+    G.wheelAt = kind == W_GUNS ? G.pl.gun : radioNow();
+    G.wheelPull = V3();
+    wheelSince = seconds();
+}
+static void closeWheel(int kind) {
+    if (G.wheel != kind) return;
+    G.wheel = 0;
+    if (G.mode != M_PLAY) return;
+    bool tap = seconds() - wheelSince < .22 && len(G.wheelPull) < 12;  // a short press takes the next one
+    if (kind == W_GUNS) {
+        if (tap)
+            nextGun(1);
+        else
+            pickGun(G.wheelAt);
+        return;
+    }
+    if (tap)
+        radioNext();
+    else
+        radioSet(G.wheelAt);
+    G.note = radioName();
+    G.noteTime = 3;
+}
+static int wheelParts() { return G.wheel == W_GUNS ? (int)G_KINDS : RADIO_KINDS; }
+static void pullWheel(float dx, float dy) {
+    G.wheelPull = G.wheelPull + V3(dx, dy, 0) * (1 / screenScale);
+    float l = len(G.wheelPull);
+    if (l > 90) G.wheelPull = G.wheelPull * (90 / l);
+    if (l < 22) return;
+    int n = wheelParts();
+    G.wheelAt = ((int)std::floor(std::atan2(G.wheelPull.x, -G.wheelPull.y) / (2 * PI) * n + .5f) + n) % n;
+}
+// While Ctrl is held the letters arrive as control codes.
+static unsigned char plainKey(unsigned char k) {
+    if (k >= 1 && k <= 26 && k != 8 && k != 9 && k != 13 && (glutGetModifiers() & GLUT_ACTIVE_CTRL)) k += 'a' - 1;
+    return (unsigned char)std::tolower(k);
+}
+static bool capsHeld() {  // GLUT does not report this key
+#ifdef _WIN32
+    return (GetAsyncKeyState(VK_CAPITAL) & 0x8000) && GetForegroundWindow() == WindowFromDC(wglGetCurrentDC());
+#else
+    return false;
+#endif
+}
 static void keyDown(unsigned char k, int, int) {
     shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
-    k = (unsigned char)std::tolower(k);
+    k = plainKey(k);
     keys[k] = true;
     if (G.mode == M_TITLE) {
         if (k == 'a' || k == 'd') changeMap(k == 'd' ? 1 : -1);
@@ -1374,13 +1433,15 @@ static void keyDown(unsigned char k, int, int) {
         G.note = limit60 ? "60 fps limit on" : "No fps limit";
         G.noteTime = 3;
     }
-    if (k == 'r' && G.pl.car >= 0) {
-        radioNext();
+    if (k == 9 && !bigMap && G.shop < 0 && G.fly < 0) openWheel(W_GUNS);
+    if (k == 'q' && !bigMap && G.pl.car >= 0) openWheel(W_RADIO);
+    if ((k == '.' || k == ',' || k == '<' || k == '>') && G.pl.car >= 0) {
+        radioNext(k == '.' || k == '>' ? 1 : -1);
         G.note = radioName();
         G.noteTime = 3;
     }
     if (k == 13 && G.fly >= 0) landNow();
-    if (k == 'k' && G.pl.car >= 0 && G.mode == M_PLAY) {
+    if ((k == 'k' || k == 'h') && G.pl.car >= 0 && G.mode == M_PLAY) {
         Car &c = G.cars[G.pl.car];
         if (c.type == C_RICKSHAW)
             G.note = "A rickshaw has no headlights";
@@ -1402,11 +1463,14 @@ static void keyDown(unsigned char k, int, int) {
         G.note = soundMuted() ? "Sound off" : "Sound on";
         G.noteTime = 2;
     }
-    if (k == 't') G.clock = std::fmod(G.clock + 2, 24.f);
+    if (k == 'y') G.clock = std::fmod(G.clock + 2, 24.f);
 }
 static void keyUp(unsigned char k, int, int) {
     shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
-    keys[(unsigned char)std::tolower(k)] = false;
+    k = plainKey(k);
+    keys[k] = false;
+    if (k == 9) closeWheel(W_GUNS);
+    if (k == 'q') closeWheel(W_RADIO);
 }
 static void specDown(int k, int, int) {
     if (placeMenu >= 0) movePlace(k);
@@ -1492,7 +1556,12 @@ static void mouseBtn(int b, int s, int x, int y) {
     }
     if (b == GLUT_LEFT_BUTTON) mouseFire = s == GLUT_DOWN && G.mode == M_PLAY;
     if (b == GLUT_RIGHT_BUTTON) mouseAim = s == GLUT_DOWN && G.mode == M_PLAY;
-    if ((b == 3 || b == 4) && s == GLUT_DOWN && G.mode == M_PLAY && G.shop < 0) nextGun(b == 3 ? -1 : 1);
+    if ((b == 3 || b == 4) && s == GLUT_DOWN && G.mode == M_PLAY && G.shop < 0) {
+        if (G.wheel)
+            G.wheelAt = (G.wheelAt + (b == 3 ? -1 : 1) + wheelParts()) % wheelParts();
+        else
+            nextGun(b == 3 ? -1 : 1);
+    }
 }
 static void mouseMove(int x, int y) {
     hoverPlace(x, y);
@@ -1509,7 +1578,10 @@ static void mouseMove(int x, int y) {
     if (!dx && !dy) return;
     if (skipWarp > 0)
         skipWarp--;
+    else if (G.wheel)
+        pullWheel((float)dx, (float)dy);
     else {
+        G.lockPull -= (std::abs(dx) + std::abs(dy)) * .010f / screenScale;
         float slow = fov < 30 ? .3f : fov < 52 ? .65f : 1;
         slow /= screenScale;  // finer while aiming
         G.camYaw -= dx * .0026f * slow;
@@ -1527,14 +1599,19 @@ static Input readInput() {
     if (bigMap) in.pull = 0, in.side = (float)keys['d'] - keys['a'];  // there the arrows move the map
     in.sprint = shiftHeld;
     in.hand = in.jump = keys[' '];
-    in.use = keys['e'];
-    in.zap = keys['f'] || mouseFire;
-    in.horn = keys['h'];
-    in.aim = mouseAim || keys['c'];
-    in.reload = keys['x'];
+    in.use = keys['e'] && G.pl.car < 0;
+    in.horn = keys['e'] && G.pl.car >= 0;
+    in.enter = keys['f'];
+    in.zap = mouseFire && !G.wheel;
+    in.aim = mouseAim;
+    in.reload = keys['r'];
+    in.sneak = special[0x72];  // left Ctrl
+    in.cover = keys['t'];
+    in.special = keys['x'] || capsHeld();
     return in;
 }
 static void step(float dt) {
+    if (G.wheel && (G.mode != M_PLAY || bigMap || placeMenu >= 0 || (G.wheel == W_RADIO && G.pl.car < 0))) G.wheel = 0;
     if (G.mode == M_PAUSE) moveWeather(dt);  // so that a choice shows at once
     if (G.mode == M_PAUSE || bigMap || placeMenu >= 0) return;
     Input in = G.mode == M_TITLE ? Input() : botMode ? botInput() : readInput();
@@ -1928,7 +2005,7 @@ int main(int argc, char **argv) {
             if (s == "climb") keys['w'] = true, keys[' '] = i == 40;
             if (s == "fly") flyTest(i, (int)pick, turn);
             if (s == "drive") keys['w'] = true, keys['a'] = turn > 1 && i > secs * 60 - 25;
-            if (s == "aim") keys['w'] = pick < 2, keys['d'] = pick == 1, keys['f'] = i % 20 == 0;
+            if (s == "aim") keys['w'] = pick < 2, keys['d'] = pick == 1, mouseFire = i % 20 == 0;
             if (s == "range") {  // shoots at a person and a car, --turn 1 at the car only
                 static float was = 0;
                 int g = (int)pick;
@@ -1955,8 +2032,8 @@ int main(int argc, char **argv) {
                     G.pl.gun = g;
                     G.time = 14;
                 }
-                keys['f'] = i % 20 < 10;
-                keys['c'] = true;
+                mouseFire = i % 20 < 10;
+                mouseAim = true;
                 if (t.health + c.health != was)
                     std::printf("%.2fs person %.0f car %.0f, %d + %d rounds, heat %.1f\n", i / 60.f, t.health, c.health, G.pl.mag[g], G.pl.ammo[g], G.heat);
                 was = t.health + c.health;
@@ -1965,8 +2042,8 @@ int main(int argc, char **argv) {
                 for (int k = 1; k < G_KINDS; k++) G.pl.own[k] = true, G.pl.mag[k] = 99;
                 G.pl.gun = pick;
                 G.time = std::max(G.time, 14.f);
-                keys['f'] = s == "gun" && i > secs * 60 - 40 && i % 12 < 6;
-                keys['c'] = s == "gun" && turn > 1;
+                mouseFire = s == "gun" && i > secs * 60 - 40 && i % 12 < 6;
+                mouseAim = s == "gun" && turn > 1;
                 if (s == "shop" && !i) {
                     const GunShop &g = gunShops[(size_t)pick % gunShops.size()];
                     G.pl.x = g.table.x + fwdOf(g.yaw).x * 2.6f;

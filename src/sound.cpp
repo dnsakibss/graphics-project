@@ -136,7 +136,7 @@ static float voiceSample(Voice &v, bool &done) {
 }
 
 // ---------- the radio: two stations that compose as they play ----------
-static const char *STATIONS[3] = {"Radio off", "Tideline FM", "Rickshaw Disco"};
+static const char *STATIONS[RADIO_KINDS] = {"Radio off", "Tideline FM", "Rickshaw Disco"};
 struct Radio {
     double t;
     int step;
@@ -359,10 +359,13 @@ void soundMute(bool m) {
 bool soundMuted() {
     return muted;
 }
-int radioNext() {
-    station = (station + 1) % 3;
+int radioNext(int by) {
+    station = (station + by + RADIO_KINDS) % RADIO_KINDS;
     return station;
 }
+void radioSet(int k) { station = k; }
+int radioNow() { return station; }
+const char *radioName(int k) { return STATIONS[k]; }
 const char *radioName() {
     return STATIONS[station];
 }

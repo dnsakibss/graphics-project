@@ -23,6 +23,8 @@ Terminal 3 of Hazrat Shahjalal International Airport
 | ![Rows of parked cars on the decks of a car park](docs/car-park.jpg) The car park of Terminal 3 | ![The map with the runway marked in purple and a landing button](docs/landing-map.jpg) Picking the runway on the map to land |
 | ![The Fielder driving up a ramp between two decks of the car park](docs/car-park-ramp.jpg) Driving up to the top deck | ![Sakib climbing the front of a brick house](docs/climbing.jpg) Climbing a house |
 
+![Sakib leaning a Yamaha R15 into a bend](docs/bike-lean.jpg)
+
 ![A Bajaj Pulsar 150 and a Yamaha R15 with riders in helmets](docs/bikes.jpg)
 
 The motorbikes: Bajaj Pulsar 150 and Yamaha R15
@@ -83,25 +85,31 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 
 | Key | Action |
 | --- | --- |
-| W A S D | Walk or drive |
+| W A S D | Walk or drive. W accelerates, S brakes |
 | Mouse or arrow keys | Look around |
-| Shift | Sprint |
+| Left Shift | Sprint |
 | Space | Jump, climb the wall in front of you, or handbrake in a car |
-| E | Enter or leave a car, a motorbike or a plane |
-| Left click or F | Fire, hold it for the automatic guns |
-| Right click or C | Aim |
+| Left Ctrl | Stealth mode on or off |
+| Right mouse button | Aim, and lock on to the person or patrol car closest to the cross. Moving the mouse frees the aim |
+| Left mouse button | Fire, hold it for the automatic guns |
+| R | Reload |
+| T | Take cover behind a wall or a car, and leave it again |
+| Tab (hold) | Weapon wheel: mark a weapon with the mouse and let go. A short press takes the next one |
 | 1 to 6, or mouse wheel | Choose a weapon |
-| X | Reload |
-| H | Horn |
-| K | Headlights on or off |
+| Caps Lock or X | Special ability: slow motion |
+| F | Enter or leave a car, a motorbike or a plane |
+| E | Horn in a car. On foot: see the guns in a shop |
+| Q (hold) | Radio wheel in a car. A short press takes the next station |
+| . and , | Next and last radio station |
+| C (hold) | Look behind |
+| H or K | Headlights on or off |
 | M | Map of the area around you, press again for the whole map |
 | On the map | Mouse wheel or + and - zoom, drag or the arrow keys move it. Double-click a place to lock the GPS on it, double-click the pin to remove it |
 | J | List of places to go to: click one, or use the arrow keys and Enter |
-| R | Next radio station, in a car |
 | V | Camera: third person or first person. In a car: near, further away, then the driver's seat |
 | U | Sound on or off |
 | G | Graphics: classic, fast or full |
-| T | Skip ahead two hours |
+| Y | Skip ahead two hours |
 | B | Weather: automatic, clear, cloudy, rain or fog. The pause screen has buttons for it too |
 | F3 | Hide or show the frame rate and how busy the graphics chip is |
 | L | 60 fps limit on or off |
@@ -110,7 +118,7 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 
 ### Flying
 
-Press J and choose **Fly a plane yourself**. Walk up to the 787 or the 777 and press E.
+Press J and choose **Fly a plane yourself**. Walk up to the 787 or the 777 and press F.
 
 | Key | Action |
 | --- | --- |
@@ -122,7 +130,7 @@ Press J and choose **Fly a plane yourself**. Walk up to the 787 or the 777 and p
 | N | Landing gear up or down |
 | Enter | Land at the airport. A second press takes you straight to the runway |
 | V | Camera: behind the plane, further away, or in the cockpit |
-| E | Leave the plane when it stands still |
+| F | Leave the plane when it stands still |
 
 Taxi to the runway, hold W, and pull the nose up with the down arrow at about 260 km/h. The line at the bottom of the screen says what to do next. To land, line up with the runway, keep the wings level and sink slowly. The wheels and flaps work by themselves. If you raise the landing gear with N, it stays up until you lower it again, and a warning shows when you come down without it. A hard landing or a building ends the flight.
 
@@ -132,8 +140,11 @@ The plane can also land by itself. While flying, open the map with M and double-
 
 - Walk into the amber beacon outside the courier office to start a job. There are five story jobs, then endless timed deliveries.
 - Press V to change the camera. The game remembers one choice for walking and one for driving. In the driver's seat, move the mouse to look around the car.
+- In cover, A and D move along it. The right mouse button rises over a low cover or leans out at the corner of a wall. The patrol cannot hit you from the other side while you stay down.
+- In stealth mode Sakib walks low and quietly, and the patrol notices you only from close by. Sprinting ends it.
+- Slow motion lasts 8 seconds. The yellow bar shows what is left. It fills by itself, and faster on a quick drive.
 - Walk up to a wall and press Space to climb it. W and S go up and down, A and D sideways, Shift climbs faster, and Space lets go. At the top Sakib pulls himself onto the roof. A fall from high up hurts.
-- The headlights come on by themselves after dark. K switches them on or off at any time.
+- The headlights come on by themselves after dark. H or K switches them on or off at any time.
 - The way into the car park of Terminal 3 is at its west end, under the blue sign. The map shows it as "Car park entrance". Each ramp leads straight on to the next deck.
 - Double-click anywhere on the map to lock the GPS there. The purple line shows the way, the box above the small map says the next turn, and leaving the route gives you a new one. The GPS switches off when you arrive. While it is on, it replaces the line to the current job, whose amber dot stays on the map.
 - Taking occupied cars, hitting people and using weapons in public raise your heat. The police then chases you, and shoots back if you fire guns.
@@ -143,7 +154,7 @@ The plane can also land by itself. While flying, open the map with M and double-
 
 ## Motorbikes and planes
 
-The motorbikes stand at the roadside and ride in the traffic, like cars. They lean into the turns, and a hard crash throws you off. Sakib and the other riders wear helmets.
+The motorbikes stand at the roadside and ride in the traffic, like cars. They lean into the turns: the bike goes over first, and the lean turns it, so it runs calmly at speed and comes back upright by itself. A hard crash throws you off. Sakib and the other riders wear helmets.
 
 The planes follow the published sizes of the Boeing 787-8, 787-9, 777-300ER and 737-800. One circuit runs all the time: a plane lands, taxis along the runway and takes off again. The other planes stand at the gates. The paint is made up in the style of the airlines that fly to Dhaka and carries no airline logos.
 

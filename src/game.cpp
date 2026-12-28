@@ -39,6 +39,13 @@ static void notify(const std::string &t) {
     G.note = t;
     G.noteTime = 3.5f;
 }
+// Behind cover the patrol on the other side neither sees nor hits the player, and a crouched player is harder to notice.
+static bool hidden(float x, float z) {
+    const Player &p = G.pl;
+    float dx = x - p.x, dz = z - p.z, d = dist2d(x, z, p.x, p.z);
+    if (p.cover && p.aim <= 0 && dx * p.coverN.x + dz * p.coverN.z < -.15f * d) return true;
+    return p.sneak && d > 28;
+}
 static void addHeat(float h) {
     G.heat = clampf(G.heat + h, 0, 5);
     G.evade = 0;
@@ -132,6 +139,20 @@ static const std::vector<int> &nearLamps() {
     }
     return near;
 }
+// The player's motorbike: steering leans it over, and the lean is what turns it. The lean settles without swinging
+// past, so that the bike comes back upright by itself. Returns how fast it turns.
+static const float LEAN_PULL = 9.81f * 1.75f;  // tyres that hold better than real ones, for city corners
+static float rideBike(Car &c, float vf, bool hand, float dt) {
+    float v = std::fabs(vf), way = vf < 0 ? -1.f : 1.f;
+    float top = (c.type == C_RBIKE ? .92f : .80f) - .16f * G.rain;
+    float most = std::min(std::min(v * .52f, 1.9f), LEAN_PULL * std::tan(top) / std::max(v, 1.f)) * (hand && v > 4 ? 1.25f : 1);
+    float ask = c.steerNow * most, to = std::atan(ask * v / LEAN_PULL);
+    if (v < 1.2f) to = .05f * (1 - v / 1.2f);  // rests on the left foot
+    float w = mix(10, 7.5f, smooth(8, 28, v));
+    c.tiltV += ((to - c.tilt) * w * w - 2 * w * c.tiltV) * dt;
+    c.tilt += c.tiltV * dt;
+    return mix(ask, LEAN_PULL * std::tan(c.tilt) / std::max(v, 1.f), smooth(2.5f, 7, v)) * way;
+}
 static void carPhysics(Car &c, float dt) {
     updateBlink(c, dt);
     const CarSpec &s = SPEC[c.type];
@@ -145,7 +166,7 @@ static void carPhysics(Car &c, float dt) {
     V3 f = fwdOf(c.yaw), r = rightOf(c.yaw);
     float vf = c.vx * f.x + c.vz * f.z, vl = c.vx * r.x + c.vz * r.z;
     float gh = groundH(c.x, c.z, c.y);
-    bool ground = c.y <= gh + .06f;
+    bool ground = c.y <= gh + .06f, ridden = isBike(c.type) && c.ai == AI_PLAYER && c.lying == 0;
     c.brakeLight = false;
     float th = dead ? 0 : c.throttle, rate = 0;
     bool hand = c.hand || (dead && std::fabs(vf) < 4) || c.ai == AI_PARKED;
@@ -157,7 +178,7 @@ static void carPhysics(Car &c, float dt) {
                 vf = std::max(0.f, vf + th * 21 * dt);
                 c.brakeLight = true;
             } else if (!c.braking)
-                vf = std::max(-9.f, vf + th * 7 * dt);
+                vf = std::max(ridden ? -1.8f : -9.f, vf + th * (ridden ? 3 : 7) * dt);  // a bike is pushed back with the feet
         }
         if (hand) {
             float b = 9 * dt;
@@ -169,10 +190,10 @@ static void carPhysics(Car &c, float dt) {
         c.steerNow += clampf(c.steer - c.steerNow, -4.5f * dt, 4.5f * dt);
         float lock = .60f / (1 + std::pow(std::fabs(vf) / 13, 1.5f));
         if (hand) lock *= 1.45f;
-        float want = std::tan(c.steerNow * lock) * vf / (s.wheelZ * 2);
+        float want = ridden ? rideBike(c, vf, hand, dt) : std::tan(c.steerNow * lock) * vf / (s.wheelZ * 2);
         c.yaw += want * dt;
         rate = want;
-        float wet = 1 - .3f * G.rain, grip = hand && std::fabs(vf) > 3 ? 1.5f : s.grip * wet;
+        float wet = 1 - .3f * G.rain, grip = hand && std::fabs(vf) > 3 ? (ridden ? 4 : 1.5f) : s.grip * wet * (ridden ? 1.6f : 1);
         float before = std::fabs(vl);
         vl *= std::exp(-grip * dt);
         if (std::fabs(vf) > 4) vf += (vf > 0 ? 1 : -1) * (before - std::fabs(vl)) * .35f;
@@ -193,7 +214,7 @@ static void carPhysics(Car &c, float dt) {
         c.vz = f.z * vf + r.z * vl;
     }
     c.yaw = wrapPi(c.yaw + c.spin * dt);
-    c.spin *= std::exp(-3.2f * dt);
+    c.spin *= std::exp((ridden ? -12 : -3.2f) * dt);  // a rider catches the bike after a bump
     c.wheel = std::fmod(c.wheel + vf / s.wheelR * dt, 2 * PI);
     float ox = c.x, oz = c.z;
     c.x += c.vx * dt;
@@ -228,8 +249,9 @@ static void carPhysics(Car &c, float dt) {
                   clampf((th > 0 ? th : 0) * .018f - (c.brakeLight ? .025f : 0) * (std::fabs(vf) > 2), -.05f, .05f);
     c.pitch += (want - c.pitch) * std::min(1.f, 9 * dt);
     if (isBike(c.type)) {  // leans into the bend; at rest on its stand, or flat on the road after a fall
-        float to = c.lying != 0 ? c.lying * 1.36f : !c.occupied ? -.17f : -std::atan(clampf(rate * vf / 9.81f, -1.1f, 1.1f));
-        c.roll += (to - c.roll) * std::min(1.f, 6.5f * dt);
+        float to = c.lying != 0 ? c.lying * 1.36f : !c.occupied ? -.17f : ridden ? -c.tilt : -std::atan(clampf(rate * vf / LEAN_PULL, -1, 1));
+        c.roll += (to - c.roll) * std::min(1.f, (ridden ? 22 : 5) * dt);
+        if (!ridden) c.tilt = -c.roll, c.tiltV = 0;
     } else
         c.roll += (clampf(c.steerNow * vf * .0032f, -.08f, .08f) - c.roll) * std::min(1.f, 7 * dt);
     // walls: one circle over each axle
@@ -247,7 +269,7 @@ static void carPhysics(Car &c, float dt) {
         c.vx *= rub;
         c.vz *= rub;
         c.spin += clampf((f.x * n.z - f.z * n.x) * e * vn * .07f, -2, 2);
-        if (vn < -8.5f && isBike(c.type)) c.thrown = std::max(c.thrown, -vn);
+        if (vn < (ridden ? -11.f : -8.5f) && isBike(c.type)) c.thrown = std::max(c.thrown, -vn);
         if (vn < -5) {
             sfxAt(S_CRASH, c.x, c.z, -vn * .07f);
             c.health -= (-vn - 5) * (c.ai == AI_PLAYER ? (cityOn ? .6f : 1.f) : 1.5f);
@@ -309,9 +331,9 @@ static void carPairs() {
                     b.vz += nz * J * wb;
                     a.spin += clampf((fa.x * nz - fa.z * nx) * p * J * wa * .10f, -1.5f, 1.5f);
                     b.spin -= clampf((fb.x * nz - fb.z * nx) * q * J * wb * .10f, -1.5f, 1.5f);
-                    if (rv < -6.5f) {
-                        if (isBike(a.type)) a.thrown = std::max(a.thrown, -rv);
-                        if (isBike(b.type)) b.thrown = std::max(b.thrown, -rv);
+                    if (rv < -6.5f) {  // the player stays on after a knock that throws others off
+                        if (isBike(a.type) && (a.ai != AI_PLAYER || rv < -9)) a.thrown = std::max(a.thrown, -rv);
+                        if (isBike(b.type) && (b.ai != AI_PLAYER || rv < -9)) b.thrown = std::max(b.thrown, -rv);
                     }
                     if (rv < -4) {
                         sfxAt(S_CRASH, a.x, a.z, -rv * .08f);
@@ -631,7 +653,7 @@ static void think(int i, float dt) {
             pvx = G.cars[G.pl.car].vx;
             pvz = G.cars[G.pl.car].vz;
         }
-        bool sight = pd < 60 && !sightBlocked(c.x, c.z, G.pl.x, G.pl.z);
+        bool sight = pd < 60 && !hidden(c.x, c.z) && !sightBlocked(c.x, c.z, G.pl.x, G.pl.z);
         float top = cityOn ? 12 + G.heat * 1.4f : 17 + G.heat * 2.2f;
         if (sight) {
             float lead = clampf(pd / 25, 0, 1.2f), ps = std::sqrt(pvx * pvx + pvz * pvz),
@@ -1564,6 +1586,8 @@ static void takeCar(int i) {
     c.stall = 0;
     c.reverse = 0;
     c.lying = c.thrown = 0;
+    c.tilt = -c.roll;
+    c.tiltV = 0;
     G.pl.car = i;
     notify(SPEC[c.type].name);
 }
@@ -1927,11 +1951,13 @@ static void returnFire(float dt) {
         float d = dist2d(c.x, c.z, p.x, p.z);
         if (!c.active || c.ai != AI_PATROL || c.health <= 0 || c.stall > 0 || d > 40 || sightBlocked(c.x, c.z, p.x, p.z)) continue;
         wait = rng.range(.7f, 1.5f);
-        V3 a(c.x, c.y + 1.3f, c.z), b(p.x + rng.range(-.8f, .8f), p.y + rng.range(.6f, 1.7f), p.z + rng.range(-.8f, .8f));
+        bool behind = p.cover && p.aim <= 0 && hidden(c.x, c.z);  // the cover takes the shot
+        V3 a(c.x, c.y + 1.3f, c.z), b(p.x + rng.range(-.8f, .8f), p.y + rng.range(.6f, behind ? 1.f : 1.7f), p.z + rng.range(-.8f, .8f));
+        if (behind) b = b - p.coverN * .4f, sparks(b, 4);
         Bolt q = {a + norm(b - a) * 1.6f, b, .08f, true};
         G.bolts.push_back(q);
         sfxAt(S_SHOT, c.x, c.z, .8f);
-        if (rng.f() < clampf(.75f - d * .012f, .2f, .7f)) {
+        if (!behind && rng.f() < clampf(.75f - d * .012f, .2f, .7f)) {
             if (p.car >= 0)
                 G.cars[p.car].health -= 3;
             else
@@ -1965,6 +1991,56 @@ static void respawn(V3 at, const char *why) {
     G.mode = M_PLAY;
 }
 // Everything about how the player's body follows what the player does.
+// Aiming starts on the person or patrol car closest to the cross. Moving the mouse frees it.
+static void lockOn(float dt) {
+    static bool was = false;
+    Player &p = G.pl;
+    bool on = G.aiming && p.gun != G_MARKSMAN && p.car < 0, fresh = on && !was;
+    was = on;
+    if (!on) {
+        G.lock = -1;
+        return;
+    }
+    V3 eye = len(G.ahead) > .5f ? G.eye : V3(p.x, p.y + 1.5f, p.z);
+    auto toward = [&](V3 t, float &yaw, float &pitch) {
+        V3 d = t - eye;
+        yaw = wrapPi(std::atan2(d.x, d.z) - G.camYaw);
+        pitch = -std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)) - G.camPitch;
+    };
+    auto pedAt = [&](const Ped &q) { return V3(q.x, q.y + 1.3f, q.z); };
+    auto carAt = [&](const Car &c) { return V3(c.x, c.y + SPEC[c.type].height * .65f, c.z); };
+    float yaw = 0, pitch = 0;
+    if (fresh) {
+        float best = .30f;
+        auto look = [&](V3 t, int id, float less) {
+            float d = dist2d(t.x, t.z, p.x, p.z);
+            if (d > 48 || d < 1.2f) return;
+            toward(t, yaw, pitch);
+            float score = std::fabs(yaw) + .5f * std::fabs(pitch) + d * .0015f;
+            if (std::fabs(yaw) > .30f || score * less > best || sightBlocked(p.x, p.z, t.x, t.z)) return;
+            best = score * less;
+            G.lock = id;
+            G.lockPull = 1;
+        };
+        for (size_t i = 0; i < G.peds.size(); i++)
+            if (G.peds[i].active && !G.peds[i].gait.down) look(pedAt(G.peds[i]), (int)i, 1);
+        for (size_t i = 0; i < G.cars.size(); i++)
+            if (G.cars[i].active && G.cars[i].ai == AI_PATROL && G.heat > 0 && G.cars[i].health > 0) look(carAt(G.cars[i]), LOCK_CAR + (int)i, .5f);
+    }
+    if (G.lock < 0) return;
+    int c = G.lock - LOCK_CAR;
+    bool good = c >= 0 ? c < (int)G.cars.size() && G.cars[c].active && G.cars[c].health > 0 : G.lock < (int)G.peds.size() && G.peds[G.lock].active && !G.peds[G.lock].gait.down;
+    V3 t = !good ? V3() : c >= 0 ? carAt(G.cars[c]) : pedAt(G.peds[G.lock]);
+    if (!good || G.lockPull <= 0 || dist2d(t.x, t.z, p.x, p.z) > 60) {
+        G.lock = -1;
+        return;
+    }
+    G.lockPull = std::min(1.f, G.lockPull + dt);
+    toward(t, yaw, pitch);
+    float k = std::min(1.f, 14 * dt);
+    G.camYaw += yaw * k;
+    G.camPitch += pitch * k;
+}
 static void animatePlayer(float run, float faced, bool stand, float dt) {
     Player &p = G.pl;
     Gait &g = p.gait;
@@ -1976,6 +2052,8 @@ static void animatePlayer(float run, float faced, bool stand, float dt) {
         off = 0;
     }
     g.act = ACT_FREE;
+    float low = p.cover ? (p.aim > 0 ? 0 : p.coverTop < p.y + 1.7f ? 1.15f : .30f) : p.sneak ? (p.aim > 0 ? .55f : .85f) : 0;
+    g.low += (low - g.low) * std::min(1.f, 11 * dt);
     moveGait(g, p.look, back ? -run : run, dt);
     float e = std::min(1.f, 8 * dt), push = (std::fabs(g.speed) - std::fabs(was)) / std::max(dt, 1e-4f);
     g.twist += (clampf(off, -1.2f, 1.2f) - g.twist) * e;
@@ -1994,6 +2072,29 @@ static void animatePlayer(float run, float faced, bool stand, float dt) {
     if (std::fabs(wrapPi(G.camYaw - p.yaw)) > 2.2f) look = 0;
     g.look += (look - g.look) * std::min(1.f, 4 * dt);
 }
+// Something to hide behind: a wall or a standing car, at most far away.
+static bool coverNear(float x, float z, float y, float far, V3 &n, float &gap, float &top, int &car) {
+    gap = far;
+    car = -1;
+    bool found = wallNear(x, z, far, y + .8f, n, gap, top);
+    if (!found) gap = far;
+    for (size_t i = 0; i < G.cars.size(); i++) {
+        const Car &c = G.cars[i];
+        if (!c.active || c.speed() > 1.2f || std::fabs(c.y - y) > 1 || std::fabs(c.x - x) > 9 || std::fabs(c.z - z) > 9 || isBike(c.type) || c.type == C_RICKSHAW) continue;
+        V3 f = fwdOf(c.yaw), r = rightOf(c.yaw);
+        float a = (x - c.x) * f.x + (z - c.z) * f.z, b = (x - c.x) * r.x + (z - c.z) * r.z, oa = std::fabs(a) - SPEC[c.type].halfL, ob = std::fabs(b) - SPEC[c.type].halfW;
+        if (ob > 0 && ob < gap && oa < -.15f)
+            n = r * (b < 0 ? -1.f : 1.f), gap = ob;
+        else if (oa > 0 && oa < gap && ob < -.1f)
+            n = f * (a < 0 ? -1.f : 1.f), gap = oa;
+        else
+            continue;
+        found = true;
+        car = (int)i;
+        top = c.y + (SPEC[c.type].height > 2 ? 3 : 1.4f);
+    }
+    return found;
+}
 static void flyPlane(const Input &in, float dt);
 static void boardPlane(int i);
 static float standH(float x, float z, float y) { return std::max(groundH(x, z, y), roofUnder(x, z, y)); }  // streets, and roofs that one can climb onto
@@ -2001,6 +2102,84 @@ static float standH(float x, float z, float y) { return std::max(groundH(x, z, y
 static bool climbable(const Player &p, V3 to, float reach, V3 &n, float &gap, float &top) {
     if (p.car >= 0 || airportGround(p.x, p.z, true) || !wallNear(p.x, p.z, reach, p.y + .3f, n, gap, top)) return false;
     return top > p.y + 1.0f && dot(to, n) < -.5f;
+}
+// Cover: T goes behind the nearest wall or car and leaves it again. A and D move along it. Aiming rises over a low
+// cover, or leans out past the end of a high one.
+static bool covering(const Input &in, float dt) {
+    Player &p = G.pl;
+    V3 n;
+    float gap = 0, top = 0;
+    int car = -1;
+    bool press = in.cover && !prevIn.cover;
+    if (!p.cover) {
+        if (!press) return false;
+        if (p.y > standH(p.x, p.z, p.y) + .1f || !coverNear(p.x, p.z, p.y, 2.2f, n, gap, top, car)) {
+            notify("No wall or car here to hide behind");
+            return false;
+        }
+        p.cover = car < 0 ? 1 : 2;
+        p.peek = V3();
+        p.coverSide = p.leave = 0;
+        p.vx = p.vz = 0;
+        p.sneak = false;
+        press = false;
+        notify("In cover. A and D move along it, right mouse aims out, T leaves");
+    }
+    V3 mv = fwdOf(G.camYaw) * in.fwd + rightOf(G.camYaw) * in.side;
+    if (len(mv) > .1f) mv = norm(mv);
+    float bx = p.x - p.peek.x, bz = p.z - p.peek.z;  // where one stands without leaning out
+    bool aims = p.aim > 0;
+    p.leave = !aims && dot(mv, p.coverN) > .75f ? p.leave + dt : 0;
+    bool there = coverNear(bx, bz, p.y, 2.3f, n, gap, top, car);
+    if (press || in.jump || !there || p.leave > .18f || (in.sprint && len(mv) > .1f)) {
+        p.cover = 0;
+        p.x = bx + p.peek.x;
+        p.z = bz + p.peek.z;
+        p.peek = V3();
+        return false;
+    }
+    p.coverN = n;
+    p.coverTop = top;
+    p.coverCar = car;
+    p.cover = car < 0 ? 1 : 2;
+    V3 along(-n.z, 0, n.x);
+    float s = dot(mv, along), run = 0, faced = p.yaw;
+    auto stays = [&](float by) {
+        V3 m;
+        float g, t;
+        int k;
+        return coverNear(bx + along.x * by, bz + along.z * by, p.y, 1.2f + gap, m, g, t, k) && dot(m, n) > .8f;
+    };
+    if (!aims && std::fabs(s) > .3f) {
+        float by = (s > 0 ? 1.8f : -1.8f) * dt;
+        p.coverSide = s > 0 ? 1.f : -1.f;
+        if (stays(by + p.coverSide * .12f)) {
+            bx += along.x * by;
+            bz += along.z * by;
+            run = 1.8f;
+        }
+    }
+    bool high = top > p.y + 1.7f;
+    float close = ((car < 0 ? .40f : .35f) - gap) * std::min(1.f, 9 * dt);
+    bx += n.x * close;
+    bz += n.z * close;
+    V3 out;
+    if (aims && high) {  // round the corner, if one is close
+        float side = p.coverSide != 0 && !stays(p.coverSide * .8f) ? p.coverSide : !stays(.8f) ? 1.f : !stays(-.8f) ? -1.f : 0;
+        out = along * (side * .85f);
+    }
+    p.peek = p.peek + (out - p.peek) * std::min(1.f, 9 * dt);
+    p.x = bx + p.peek.x;
+    p.z = bz + p.peek.z;
+    pushOut(p.x, p.z, .38f, p.y + .3f, 0);
+    p.y = standH(p.x, p.z, p.y);
+    p.vx = p.vz = p.vy = 0;
+    float face = aims || G.firstPerson() ? G.camYaw : run > 0 ? std::atan2(along.x * s, along.z * s) : std::atan2(n.x, n.z);  // the back to the wall
+    p.yaw = wrapPi(p.yaw + wrapPi(face - p.yaw) * std::min(1.f, 12 * dt));
+    float was = p.gait.cycle;
+    animatePlayer(run, faced, true, dt);
+    if (run > 0 && std::floor(was * 2) != std::floor(p.gait.cycle * 2)) soundPlay(S_STEP, .10f);
+    return true;
 }
 static void climbing(const Input &in, float dt) {
     Player &p = G.pl;
@@ -2073,14 +2252,19 @@ static void updatePlayer(const Input &in, float dt) {
     p.hurtAgo += dt;
     if (p.hurtAgo > 6) p.health = std::min(100.f, p.health + 6 * dt);
     p.aim = std::max(0.f, p.aim - dt);
+    if (p.car >= 0 || G.fly >= 0 || p.gait.down || p.climb) {
+        p.cover = 0;
+        p.sneak = false;
+        p.gait.low = 0;
+    }
     if (p.gait.down) {  // knocked over: nothing to do but wait
         fallen(dt);
         p.downFor -= dt;
         if (p.downFor <= 0) p.yaw = riseGait(p.gait, V3(p.x, p.y + .12f, p.z));
         return;
     }
-    bool use = in.use && !prevIn.use;
-    if (visitShop(use)) use = false;
+    bool use = in.enter && !prevIn.enter;  // of a vehicle
+    visitShop(in.use && !prevIn.use);
     if (G.fly >= 0) {
         flyPlane(in, dt);
         return;
@@ -2090,6 +2274,7 @@ static void updatePlayer(const Input &in, float dt) {
         return;
     }
     useGun(in, dt);
+    lockOn(dt);
     if (p.car >= 0) {
         Car &c = G.cars[p.car];
         c.throttle = in.fwd;
@@ -2152,12 +2337,19 @@ static void updatePlayer(const Input &in, float dt) {
         }
         return;
     }
+    if (havePeople() && !use && covering(in, dt)) return;
+    p.cover = 0;
+    if (in.sneak && !prevIn.sneak) {
+        p.sneak = !p.sneak;
+        notify(p.sneak ? "Stealth mode" : "Stealth mode off");
+    }
     V3 f = fwdOf(G.camYaw), r = rightOf(G.camYaw), mv = f * in.fwd + r * in.side;
+    if (in.sprint && len(mv) > .1f && p.aim <= 0) p.sneak = false;
     float m = len(mv), sp = 0, faced = p.yaw;
     bool stand = p.y <= standH(p.x, p.z, p.y) + .05f;
     if (m > .1f && p.gait.up < .25f) {
         mv = mv * (1 / m);
-        sp = in.sprint && p.aim <= 0 && p.reload <= 0 ? 7.2f : p.aim > 0 ? 2.2f : 3.4f;
+        sp = in.sprint && p.aim <= 0 && p.reload <= 0 ? 7.2f : p.sneak ? 1.7f : p.aim > 0 ? 2.2f : 3.4f;
     } else
         mv = V3();
     if (havePeople()) {  // weight: it takes time to start, to stop and to change direction
@@ -2215,7 +2407,7 @@ static void updatePlayer(const Input &in, float dt) {
     float before = std::sin(p.phase);
     p.phase = std::fmod(p.phase + (run > .3f ? 4.2f + run * 1.25f : 0) * dt, 2 * PI);
     bool stepped = havePeople() ? std::floor(stepWas * 2) != std::floor(p.gait.cycle * 2) : before * std::sin(p.phase) < 0;
-    if (run > .3f && p.y <= gh + .05f && stepped) soundPlay(S_STEP, in.sprint ? .55f : .32f);
+    if (run > .3f && p.y <= gh + .05f && stepped) soundPlay(S_STEP, in.sprint ? .55f : p.sneak ? .06f : .32f);
     pushOut(p.x, p.z, .38f, p.y + .3f, 0);
     if (p.y < 1 && inWater(p.x, p.z, p.y)) {
         p.x -= p.vx * dt * 1.05f;
@@ -2247,7 +2439,7 @@ static void updatePlayer(const Input &in, float dt) {
         }
     int plane = cityOn ? flyerNear(p.x, p.z, 13) : -1;
     if (plane >= 0 && G.prompt.empty()) {
-        G.prompt = std::string("E   fly the ") + PLANE_SPECS[flyers[plane].kind].name;
+        G.prompt = std::string("F   fly the ") + PLANE_SPECS[flyers[plane].kind].name;
         if (use) {
             G.prompt.clear();
             boardPlane(plane);
@@ -2258,7 +2450,7 @@ static void updatePlayer(const Input &in, float dt) {
     V3 at, paint;
     float yaw = 0;
     if (k < 0 && carParkCar(V3(p.x, p.y, p.z), false, type, at, yaw, paint)) {  // one from the car park
-        if (G.prompt.empty()) G.prompt = std::string("E   take the ") + SPEC[type].name;
+        if (G.prompt.empty()) G.prompt = std::string("F   take the ") + SPEC[type].name;
         int c = use ? spawnCar(type, at.x, at.z, yaw, AI_PARKED) : -1;
         if (c >= 0) {
             carParkCar(V3(p.x, p.y, p.z), true, type, at, yaw, paint);
@@ -2271,7 +2463,7 @@ static void updatePlayer(const Input &in, float dt) {
         }
     }
     if (k >= 0) {
-        if (G.prompt.empty()) G.prompt = std::string("E   take the ") + SPEC[G.cars[k].type].name;
+        if (G.prompt.empty()) G.prompt = std::string("F   take the ") + SPEC[G.cars[k].type].name;
         if (use) {
             takeCar(k);
             G.prompt.clear();
@@ -2289,12 +2481,12 @@ static void updateHeat(float dt) {
         if (c.active && c.ai == AI_PATROL && c.health > 0) {
             float d = dist2d(c.x, c.z, G.pl.x, G.pl.z);
             if (c.stall <= 0) nearest = std::min(nearest, d + c.speed() * .5f);
-            if (d < 75 && !sightBlocked(c.x, c.z, G.pl.x, G.pl.z)) G.seen = true;
+            if (d < 75 && !hidden(c.x, c.z) && !sightBlocked(c.x, c.z, G.pl.x, G.pl.z)) G.seen = true;
         }
     if (G.seen)
         G.evade = 0;
     else {
-        G.evade += dt;
+        G.evade += dt * (G.pl.sneak ? 1.6f : 1);
         if (G.evade > (cityOn ? 4 + G.heat : 7 + G.heat * 1.5f)) {
             G.heat = 0;
             G.evade = 0;
@@ -2486,8 +2678,8 @@ static void flyPlane(const Input &in, float dt) {
         return;
     }
     if (!f.air && std::fabs(f.speed) < 1.5f) {
-        G.prompt = "E   leave the plane";
-        if (in.use && !prevIn.use) leavePlane();
+        G.prompt = "F   leave the plane";
+        if (in.enter && !prevIn.enter) leavePlane();
     }
 }
 // Picked on the map or with Enter: the plane takes itself to the runway. The second time it is put right before it.
@@ -2530,7 +2722,7 @@ void goToPlace(int i) {
         V3 d = airfield.at(f.homeU, f.homeV - 10) - q;
         p.yaw = G.camYaw = std::atan2(d.x, d.z);
         G.heat = G.capture = 0;
-        notify("Walk up to a plane and press E");
+        notify("Walk up to a plane and press F");
         return;
     }
     float at = 0;
@@ -2594,6 +2786,7 @@ void keepNear() {
             s.z += dz;
         }
     gigTo = gigTo + d;
+    G.pl.ledge = G.pl.ledge + d;
     auto body = [&](Gait &g) {
         for (V3 &p : g.pt) p = p + d;
         for (V3 &p : g.was) p = p + d;
@@ -2633,6 +2826,25 @@ void updateGame(const Input &pressed, float dt) {
         in = Input();
         in.use = pressed.use;
     }
+    Player &me = G.pl;
+    if (in.special && !prevIn.special && G.mode == M_PLAY) {
+        if (!G.slowOn && me.special < .15f)
+            notify("Slow motion is still filling up");
+        else {
+            G.slowOn = !G.slowOn;
+            notify(G.slowOn ? "Slow motion" : "Slow motion off");
+        }
+    }
+    if (G.mode != M_PLAY) G.slowOn = false;
+    if (G.slowOn) {  // lasts 8 seconds, and fills again in 40, or twice as fast on a quick drive
+        me.special -= dt / 8;
+        if (me.special <= 0) G.slowOn = false, me.special = 0;
+    } else
+        me.special = std::min(1.f, me.special + dt / (me.car >= 0 && G.cars[me.car].speed() > 18 ? 20 : 40));
+    float pace = G.mode != M_PLAY ? 1 : G.wheel ? .12f : G.slowOn ? .35f : 1;
+    G.pace += (pace - G.pace) * std::min(1.f, 12 * dt);
+    if (std::fabs(G.pace - pace) < .01f) G.pace = pace;
+    dt *= G.pace;
     G.time += dt;
     G.modeTime += dt;
     G.clock = std::fmod(G.clock + dt * 24 / 720, 24.f);
@@ -2853,7 +3065,7 @@ Input botInput() {
             x = G.cars[best].x;
             z = G.cars[best].z;
             if (dist2d(x, z, p.x, p.z) < 3 && use < 0) {
-                in.use = true;
+                in.enter = true;
                 use = .3f;
             }
         }
@@ -2885,7 +3097,7 @@ Input botInput() {
         in.hand = true;
         in.fwd = c.speed() > 1 ? -1.f : 0.f;
         if (c.speed() < 2 && use < 0) {
-            in.use = true;
+            in.enter = true;
             use = .3f;
         }
         return in;
