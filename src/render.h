@@ -46,6 +46,8 @@ struct ScenePasses {  // what main.cpp draws for each pass
     void (*ground)(const View &, bool counting);
     void (*marks)(const Light &);  // flat things painted on the ground
     void (*solids)(const View &, Pass);
+    void (*cabin)();  // what is right in front of the player's eyes, drawn first because it hides so much
+    void (*behind)(bool on);  // looks out of the back for a moment, for the rear-view mirror
     void (*glows)(const Light &);
 };
 enum Quality { Q_FULL, Q_FAST, Q_CLASSIC };
@@ -64,10 +66,13 @@ void gpuTimer(bool begin);  // around everything drawn in a frame
 void screenSync(bool on);  // wait for the monitor before showing a frame
 int sceneHeight();  // rows of the 3D picture, which may be smaller than the window
 float gpuMs();              // what the graphics chip needed for it, 0 if unknown
+const float REAR_FOV = 15, REAR_WIDE = 3.95f;  // of the rear-view mirror
+void nearLens(bool on);  // for things closer than the 25 cm at which the world begins
+GLuint rearPicture();   // what the rear-view mirror shows, 0 if there is none
 void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
-                  const ScenePasses &p);
+                  const ScenePasses &p, const View *back = 0);
 void movingBox(V3 at, float yaw, V3 oldAt, float oldYaw, V3 half);  // up to 8 things that move by themselves
 void useTex(GLuint id);                                  // 0 means untextured
 void fx(float gain, bool fog);                           // unlit colors, scaled for bloom
-void lit(bool local);                                    // PBR; local keeps textures fixed to a moving object
+void lit(bool local, float open = 1);                    // PBR; local keeps textures fixed to a moving object. open: how much sky light gets in
 void pointLight(V3 p, float radius, V3 color, float k);  // queue for the next frame

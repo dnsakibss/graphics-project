@@ -123,6 +123,8 @@ struct Game {
     V3 eye, ahead;                       // the camera: shots go where the cross points
     float kick = 0;                      // recoil the camera still has to show
     bool aiming = false;
+    int viewWalk = 0, viewDrive = 0;     // VIEW_THIRD, VIEW_FAR or VIEW_FIRST
+    bool firstPerson() const { return (pl.car >= 0 ? viewDrive : viewWalk) == 2 && mode != M_TITLE; }
     int shop = -1;                       // the gun shop whose list is open
 };
 extern Game G;

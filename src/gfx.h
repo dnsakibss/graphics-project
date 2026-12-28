@@ -43,7 +43,7 @@ void quadOut(V3 a, V3 b, V3 c, V3 d, V3 inside);
 void box(float x0, float y0, float z0, float x1, float y1, float z1);           // needs glBegin(GL_QUADS)
 void cylinder(float x, float y0, float z, float r0, float r1, float h, int n);  // needs glBegin(GL_QUADS)
 void col(V3 c, float k = 1);
-void drawCarBody(int type, V3 paint, float steer, float roll, float dist);  // origin on the ground between the wheels
+void drawCarBody(int type, V3 paint, float steer, float roll, float dist);  // origin on the ground between the wheels; dist below 0: from inside
 std::string dataPath(const char *folder, const std::string &file);          // empty when the file is missing
 bool loadCarModel(int type), hasCarModel(int type);
 void drawCarModel(int type, V3 paint, float steer, float roll, float dist);

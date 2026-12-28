@@ -1948,7 +1948,7 @@ static void animatePlayer(float run, float faced, bool stand, float dt) {
     float turned = wrapPi(p.yaw - faced) / std::max(dt, 1e-4f), off = run > .4f ? wrapPi(std::atan2(p.vx, p.vz) - p.yaw) : 0, was = g.speed;
     bool back = std::fabs(off) > 1.75f;
     if (back) off = wrapPi(off + PI);
-    if (p.aim <= 0) {
+    if (p.aim <= 0 && !G.firstPerson()) {
         back = false;
         off = 0;
     }
@@ -1959,12 +1959,15 @@ static void animatePlayer(float run, float faced, bool stand, float dt) {
     g.lean += (clampf(push * .022f + run * .008f, -.16f, .22f) - g.lean) * e;
     g.bank += (clampf(-turned * run * .011f, -.24f, .24f) - g.bank) * e;
     g.air += ((stand ? 0.f : 1.f) - g.air) * std::min(1.f, (stand ? 14 : 9) * dt);
-    g.aim += ((p.aim > 0 ? 1.f : 0.f) - g.aim) * std::min(1.f, 16 * dt);
+    g.mine = G.firstPerson();
+    bool ready = g.mine && p.gun && p.reload <= 0 && run < 5;  // one sees the gun one holds
+    g.sight += ((G.aiming ? 1.f : 0.f) - g.sight) * std::min(1.f, 14 * dt);
+    g.aim += ((p.aim > 0 || ready ? 1.f : 0.f) - g.aim) * std::min(1.f, 16 * dt);
     if (g.aim < .01f) g.aim = 0;
     if (g.air < .01f) g.air = 0;
-    g.pitch = -G.camPitch + (p.gun ? .02f : .10f);
+    g.pitch = -G.camPitch + (g.mine ? 0 : p.gun ? .02f : .10f);
     g.hold = p.gun && !GUNS[p.gun].small;
-    float look = run < .5f && p.aim <= 0 ? clampf(wrapPi(G.camYaw - p.yaw), -1.1f, 1.1f) : 0;
+    float look = run < .5f && p.aim <= 0 && !g.mine ? clampf(wrapPi(G.camYaw - p.yaw), -1.1f, 1.1f) : 0;
     if (std::fabs(wrapPi(G.camYaw - p.yaw)) > 2.2f) look = 0;
     g.look += (look - g.look) * std::min(1.f, 4 * dt);
 }
@@ -2063,8 +2066,8 @@ static void updatePlayer(const Input &in, float dt) {
         p.vz = mv.z * sp;
     }
     float run = std::sqrt(p.vx * p.vx + p.vz * p.vz);
-    if (p.aim > 0)
-        p.yaw += wrapPi(G.camYaw - p.yaw) * std::min(1.f, 16 * dt);
+    if (p.aim > 0 || G.firstPerson())
+        p.yaw += wrapPi(G.camYaw - p.yaw) * std::min(1.f, (G.firstPerson() ? 40 : 16) * dt);
     else if (sp > 0)
         p.yaw = wrapPi(p.yaw + clampf(wrapPi(std::atan2(mv.x, mv.z) - p.yaw) * 14, -11.f, 11.f) * dt);
     p.x += p.vx * dt;
@@ -2182,7 +2185,10 @@ void moveWeather(float dt, bool atOnce) {
 }
 void newGame() {
     writeMissions();
+    int walk = G.viewWalk, drive = G.viewDrive;
     G = Game();
+    G.viewWalk = walk;
+    G.viewDrive = drive;
     if (weather != W_AUTO) {
         G.sky = weather;
         moveWeather(0, true);

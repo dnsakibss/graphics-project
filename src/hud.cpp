@@ -248,14 +248,15 @@ static void controls(float x, float y, float s) {
                                  {"H", "Horn"},
                                  {"M", "Map, zoom and GPS"},
                                  {"J", "Go to a place in the city"},
-                                 {"R / V", "Radio / sound on or off"},
+                                 {"V", "Camera: third or first person"},
+                                 {"R / U", "Radio / sound on or off"},
                                   {"G", "Better graphics: fast, then full"},
                                   {"T", "Skip ahead two hours"},
                                  {"B", "Change the weather"},
                                  {"F3 / L", "Fps display / 60 fps limit on or off"},
                                  {"F11", "Full screen or window"},
                                  {"P or Esc", "Pause"}};
-    for (int i = 0; i < 19; i++) {
+    for (int i = 0; i < 20; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
         text(x + 16, y - i * s * 2, s, K[i][1], CREAM);
     }
@@ -777,7 +778,7 @@ void drawHud(int w, int h, bool bigMap) {
     if (G.mode == M_PAUSE) {
         rect(0, 0, W, H, V3(.03f, .08f, .11f), .84f);
         text(W / 2, H - 80, 40, "PAUSED", AMBER, 1, 1);
-        controls(W / 2 - 60, H - 118, 12);
+        controls(W / 2 - 60, H - 116, 11.3f);
         if (!spawnPlaces.empty()) {
             rect(W - 28 - PB_W, H - 74, PB_W, PB_H, V3(.16f, .26f, .31f), 1);
             text(W - 28 - PB_W / 2, H - 63, 14, "Go to a place (J)", CREAM, 1, 1);
@@ -787,7 +788,7 @@ void drawHud(int w, int h, bool bigMap) {
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
         rect(W - 474, H - 632, 458, 470, V3(.04f, .07f, .09f), .72f);
-        controls(W - 330, H - 190, 12.2f);
+        controls(W - 330, H - 188, 11.5f);
     }
     if (!speedText.empty()) {
         rect(W / 2 - 200, 6, 400, 26, V3(.04f, .07f, .09f), .72f);

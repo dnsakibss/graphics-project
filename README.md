@@ -30,6 +30,10 @@ Port Calder, the invented city
 
 The map with the GPS locked on a place
 
+![The view from the driver's seat, with the dashboard, the mirror and the street ahead](docs/first-person.jpg)
+
+First person from the driver's seat
+
 ## What is in it
 
 - One joined map, 21.8 by 47.2 km, from Mirpur and the Savar road through Dhaka and Keraniganj, down the expressway to Mawa and over the Padma Bridge to Jajira
@@ -37,6 +41,8 @@ The map with the GPS locked on a place
 - Maps of Kuril, Chattogram and Sylhet, and one invented city
 - A list of 49 places to go to at once (press J)
 - 15 detailed car models, plus CNGs, cycle rickshaws and city buses
+- First person and third person cameras, on foot and in every vehicle
+- Car interiors with working dials, a rear-view mirror, a screen that shows the GPS, and wipers
 - A map that zooms from the whole region down to single buildings, and a GPS that shows the way and says the next turn
 - Five story jobs on each map, then endless timed deliveries
 - Traffic, traffic lights, pedestrians and police who chase you
@@ -68,7 +74,8 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | On the map | Mouse wheel or + and - zoom, drag or the arrow keys move it. Double-click a place to lock the GPS on it, double-click the pin to remove it |
 | J | List of places to go to: click one, or use the arrow keys and Enter |
 | R | Next radio station, in a car |
-| V | Sound on or off |
+| V | Camera: third person or first person. In a car: near, further away, then the driver's seat |
+| U | Sound on or off |
 | G | Graphics: classic, fast or full |
 | T | Skip ahead two hours |
 | B | Weather: automatic, clear, cloudy, rain or fog. The pause screen has buttons for it too |
@@ -80,6 +87,7 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 ## How it plays
 
 - Walk into the amber beacon outside the courier office to start a job. There are five story jobs, then endless timed deliveries.
+- Press V to change the camera. The game remembers one choice for walking and one for driving. In the driver's seat, move the mouse to look around the car.
 - Double-click anywhere on the map to lock the GPS there. The purple line shows the way, the box above the small map says the next turn, and leaving the route gives you a new one. The GPS switches off when you arrive. While it is on, it replaces the line to the current job, whose amber dot stays on the map.
 - Taking occupied cars, hitting people and using weapons in public raise your heat. The police then chases you, and shoots back if you fire guns.
 - Gun shops are the orange squares on the map. Walk up to the table and press E. They sell a pistol, a submachine gun, a shotgun, an assault rifle and a scoped rifle, and ammo for each. All of them are invented models. You start with enough money for the pistol.
@@ -166,6 +174,7 @@ You wear a black leather jacket, everyone else has everyday clothes. Bodies walk
 | `src/sound.cpp` | All sounds and the radio, synthesized live |
 | `src/game.cpp` | Driving physics, traffic, pedestrians, patrol and jobs |
 | `src/people.cpp` | The bodies: walking, running, aiming, falling and getting up |
+| `src/cockpit.cpp` | The insides of the cars: dashboard, dials, mirror, wheel, seats and wipers |
 | `src/guns.cpp` | The guns' data and models, and the gun shops |
 | `src/gps.cpp` | The GPS: finding the way, following it and the next turn |
 | `src/hud.cpp` | Map, meters, text and menus |

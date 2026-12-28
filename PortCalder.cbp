@@ -78,6 +78,8 @@
 		<Unit filename="src/cars.cpp" />
 		<Unit filename="src/city.cpp" />
 		<Unit filename="src/city.h" />
+		<Unit filename="src/cockpit.cpp" />
+		<Unit filename="src/cockpit.h" />
 		<Unit filename="src/cityview.cpp" />
 		<Unit filename="src/common.h" />
 		<Unit filename="src/game.cpp" />

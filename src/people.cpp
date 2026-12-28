@@ -82,6 +82,7 @@ struct Level {
     std::vector<FileVertex> v;
     std::vector<unsigned short> i;
     int solid, hair;  // indices: the body first, then see-through strands
+    std::vector<unsigned short> neck;  // the body without its head, for the player's own eyes
 };
 struct Body {
     Quat br[BONES], bri[BONES];
@@ -175,6 +176,14 @@ static bool readBody(const std::string &name, const V3 *dye) {
         for (size_t i = 0; ok && i < l.i.size(); i++) ok = l.i[i] < h[0];
         for (int i = 0; ok && i < h[0]; i++)
             for (int j = 0; j < 3; j++) ok = ok && l.v[i].b[j] < BONES;
+        for (int i = 0; ok && i + 2 < l.solid; i += 3) {
+            float head = 0;
+            for (int j = 0; j < 9; j++) {
+                const FileVertex &q = l.v[l.i[i + j / 3]];
+                if (q.b[j % 3] == B_HEAD || q.b[j % 3] == B_NECK) head = std::max(head, q.w[j % 3] / 255.f);
+            }
+            if (head < .30f) l.neck.insert(l.neck.end(), l.i.begin() + i, l.i.begin() + i + 3);
+        }
     }
     if (ok) b.tex = readTexture(f, ok, dye);
     if (ok) b.hair = readTexture(f, ok, 0);
@@ -266,6 +275,7 @@ static void reach(const Body &b, World &w, int up, V3 to, V3 pole, float k) {
     q = between(w.p[up + 2] - w.p[up + 1], end - w.p[up + 1]) * w.q[up + 1];
     place(b, w, up + 1, blend(w.q[up + 1], q, k));
 }
+static const V3 EYES(0, .07f, .09f);  // from the head's joint
 static const Body &bodyOf(const Look &l) { return bodies[(size_t)std::max(0, l.body) % bodies.size()]; }
 static bool woman(const Look &l) { return l.body >= women; }
 
@@ -298,6 +308,21 @@ static void toPose(const World &w, Pose &p) {
     for (int i = 1; i < BONES; i++) p.q[i] = inv(w.q[PARENT[i]]) * w.q[i];
 }
 static void tilt(const Body &b, World &w, int bone, V3 axis, float a) { place(b, w, bone, about(axis, a) * w.q[bone]); }
+
+// Closes a hand round something: f is where the fingers point before they bend, palm is the way the palm looks.
+static void hold(const Body &b, World &w, bool right, V3 f, V3 palm, float k) {
+    int arm = right ? B_RARM : B_LARM;
+    V3 d0 = norm(b.bp[arm + 3] - b.bp[arm + 2]), n0 = norm(cross(d0, V3(0, 0, right ? -1.f : 1.f)));  // where the palm looks at rest: down and inwards
+    if (n0.y > 0) n0 = n0 * -1;
+    V3 u = cross(f, palm), u0 = cross(d0, n0);
+    palm = cross(u, f);
+    Quat want = axes(norm(palm), norm(u), norm(f)) * inv(axes(n0, norm(u0), d0)) * b.br[arm + 2];
+    place(b, w, arm + 2, blend(w.q[arm + 2], want, k));
+    for (int j = 3; j <= 4; j++) {
+        V3 ax = turn(w.q[arm + j] * b.bri[arm + j], cross(d0, n0));
+        tilt(b, w, arm + j, ax, (j == 3 ? .95f : 1.25f) * k);
+    }
+}
 
 static void pose(const Look &l, const Gait &g, World &w) {
     const Body &b = bodyOf(l);
@@ -339,8 +364,15 @@ static void pose(const Look &l, const Gait &g, World &w) {
     if (g.act == ACT_PEDAL || g.act == ACT_DRIVE) {
         if (g.act == ACT_PEDAL) tilt(b, w, B_SPINE, X, .28f);
         for (int s = 0; s < 2; s++)
-            reach(b, w, s ? B_RARM : B_LARM, V3(s ? -.27f : .27f, g.act == ACT_PEDAL ? 1.08f : 1.10f, g.act == ACT_PEDAL ? .56f : .44f), V3(s ? -.6f : .6f, -1, -.4f), 1);
+            if (!g.grips) reach(b, w, s ? B_RARM : B_LARM, V3(s ? -.27f : .27f, g.act == ACT_PEDAL ? 1.08f : 1.10f, g.act == ACT_PEDAL ? .56f : .44f), V3(s ? -.6f : .6f, -1, -.4f), 1);
     }
+    if (g.grips)
+        for (int s = 0; s < 2; s++) {
+            V3 mid = (g.grip[0] + g.grip[1]) * .5f, out = norm(g.grip[s] - mid), f(0, .30f, .95f);
+            reach(b, w, s ? B_RARM : B_LARM, g.grip[s] + out * .034f - f * .075f, V3(s ? -.7f : .7f, -1, -.2f), 1);
+            hold(b, w, s == 1, f, out * -1, 1);
+            reach(b, w, s ? B_RTHIGH : B_LTHIGH, g.pedals + V3(s ? -.09f : .13f, 0, s ? .04f : -.04f), V3(s ? -.25f : .30f, 1, .5f), 1);
+        }
     if (g.twist != 0) {
         tilt(b, w, B_PELVIS, Y, g.twist);
         tilt(b, w, B_SPINE1, Y, -g.twist);
@@ -372,32 +404,23 @@ static void pose(const Look &l, const Gait &g, World &w) {
         tilt(b, w, B_HEAD, Y, g.look * .5f);
     }
     if (g.aim > 0) {
-        if (g.hold) {  // sideways behind a long gun, the head stays on the target
+        if (g.hold && !g.mine) {  // sideways behind a long gun, the head stays on the target
             tilt(b, w, B_SPINE1, Y, -.62f * g.aim);
             tilt(b, w, B_NECK, Y, .34f * g.aim);
             tilt(b, w, B_HEAD, Y, .28f * g.aim);
             tilt(b, w, B_HEAD, Z, -.16f * g.aim);
         }
-        V3 c = (w.p[B_LARM] + w.p[B_RARM]) * .5f;
+        V3 c = g.mine ? w.p[B_HEAD] + EYES : (w.p[B_LARM] + w.p[B_RARM]) * .5f;
         float s = std::sin(g.pitch), e = std::cos(g.pitch);
         auto at = [&](float x, float y, float z) { return c + V3(x, y * e + z * s, z * e - y * s); };
         for (int k = 0; k < 2; k++) {
             bool right = k == 0;
-            V3 to = g.hold ? (right ? at(-.095f, -.050f, .235f) : at(-.082f, -.082f, .475f)) : (right ? at(-.035f, -.01f, .50f) : at(.035f, -.045f, .47f));
+            V3 far(right ? 0 : g.hold ? .012f : .065f, right || !g.hold ? 0 : -.032f, right ? 0 : g.hold ? .24f : -.03f);
+            V3 to = g.mine ? at(mix(g.hold ? -.10f : -.13f, 0, g.sight) + far.x, mix(-.20f, g.hold ? -.145f : -.075f, g.sight) + far.y, mix(.40f, g.hold ? .32f : .46f, g.sight) + far.z) : g.hold ? (right ? at(-.095f, -.050f, .235f) : at(-.082f, -.082f, .475f)) : (right ? at(-.035f, -.01f, .50f) : at(.035f, -.045f, .47f));
             int arm = right ? B_RARM : B_LARM;
             reach(b, w, arm, to, V3(right ? -.75f : .75f, -1, -.25f), g.aim);
             // palms face each other round the grip
-            V3 f(0, s, e), palm = right ? V3(1, 0, 0) : g.hold ? V3(-.35f, .9f, 0) : V3(-1, .15f, 0), d0 = norm(b.bp[arm + 3] - b.bp[arm + 2]);
-            V3 n0 = norm(cross(d0, V3(0, 0, right ? -1.f : 1.f)));  // where the palm looks at rest: down and inwards
-            if (n0.y > 0) n0 = n0 * -1;
-            V3 u = cross(f, palm), u0 = cross(d0, n0);
-            palm = cross(u, f);
-            Quat want = axes(norm(palm), norm(u), norm(f)) * inv(axes(n0, norm(u0), d0)) * b.br[arm + 2];
-            place(b, w, arm + 2, blend(w.q[arm + 2], want, g.aim));
-            for (int j = 3; j <= 4; j++) {
-                V3 ax = turn(w.q[arm + j] * b.bri[arm + j], cross(d0, n0));
-                tilt(b, w, arm + j, ax, (j == 3 ? .95f : 1.25f) * g.aim);
-            }
+            hold(b, w, right, V3(0, s, e), right ? V3(1, 0, 0) : g.hold ? V3(-.35f, .9f, 0) : V3(-1, .15f, 0), g.aim);
         }
         tilt(b, w, B_HEAD, X, -g.pitch * .5f * g.aim);
     }
@@ -415,6 +438,12 @@ static void pose(const Look &l, const Gait &g, World &w) {
         if (low < .04f)
             for (int i = 0; i < BONES; i++) w.p[i].y += .04f - low;
     }
+}
+
+V3 headOf(const Look &l, const Gait &g) {
+    World w;
+    pose(l, g, w);
+    return w.p[B_HEAD] + (g.down ? V3(0, .05f, 0) : EYES);
 }
 
 // ---------- falling ----------
@@ -598,7 +627,7 @@ static void skinMesh(const Body &b, Drawn &d) {
         o += 8;
     }
 }
-void drawBody(const Look &l, const Gait &g, V3 at, float yaw, float dist, const void *who, bool shadow) {
+void drawBody(const Look &l, const Gait &g, V3 at, float yaw, float dist, const void *who, bool shadow, bool noHead) {
     const Body &b = bodyOf(l);
     Drawn &d = drawn[who];
     if (d.frame != frameNo || d.v.empty()) {
@@ -635,8 +664,11 @@ void drawBody(const Look &l, const Gait &g, V3 at, float yaw, float dist, const 
     glTexCoordPointer(2, GL_FLOAT, 32, &d.v[0]);
     glNormalPointer(GL_FLOAT, 32, &d.v[2]);
     glVertexPointer(3, GL_FLOAT, 32, &d.v[5]);
-    glDrawElements(GL_TRIANGLES, lv.solid, GL_UNSIGNED_SHORT, &lv.i[0]);
-    if (!shadow && lv.hair && b.hair) {
+    if (noHead && !lv.neck.empty())
+        glDrawElements(GL_TRIANGLES, (GLsizei)lv.neck.size(), GL_UNSIGNED_SHORT, &lv.neck[0]);
+    else
+        glDrawElements(GL_TRIANGLES, lv.solid, GL_UNSIGNED_SHORT, &lv.i[0]);
+    if (!shadow && !noHead && lv.hair && b.hair) {
         useTex(b.hair);
         glEnable(GL_ALPHA_TEST);
         glAlphaFunc(GL_GREATER, .4f);
