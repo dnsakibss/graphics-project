@@ -21,6 +21,7 @@ Terminal 3 of Hazrat Shahjalal International Airport
 | ![A pointed concrete arch over a canal beside 300 Feet Road](docs/canal-bridge.jpg) A canal bridge on 300 Feet Road | ![300 Feet Road with its white lamps, red walkway and canal](docs/300-feet.jpg) 300 Feet Road |
 | ![Inside an underpass of 300 Feet Road](docs/underpass.jpg) An underpass on 300 Feet Road | ![The cockpit of the plane during take-off](docs/plane-cockpit.jpg) In the cockpit |
 | ![Rows of parked cars on the decks of a car park](docs/car-park.jpg) The car park of Terminal 3 | ![The map with the runway marked in purple and a landing button](docs/landing-map.jpg) Picking the runway on the map to land |
+| ![The Fielder driving up a ramp between two decks of the car park](docs/car-park-ramp.jpg) Driving up to the top deck | ![Sakib climbing the front of a brick house](docs/climbing.jpg) Climbing a house |
 
 ![A Bajaj Pulsar 150 and a Yamaha R15 with riders in helmets](docs/bikes.jpg)
 
@@ -57,6 +58,8 @@ First person from the driver's seat
 - Maps of Kuril, Chattogram and Sylhet, and one invented city
 - Hazrat Shahjalal International Airport with all three terminals, and Boeing 787, 777-300ER and 737 planes that land, taxi, park and take off
 - Two planes you can fly yourself, a Boeing 787-8 and a 777-300ER, with a working cockpit, reverse, and a guided landing that you start on the map
+- A car park at Terminal 3 with ramps to three decks, where you can park, or take one of the parked cars
+- Walls, fences and houses that you can climb, up to the roof
 - 300 Feet Road from Kuril to Kanchan Bridge, with its canals, underpasses, footbridges and bridges
 - Two motorbikes to ride, a Bajaj Pulsar 150 and a Yamaha R15
 - A list of 62 places to go to at once (press J)
@@ -83,13 +86,14 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | W A S D | Walk or drive |
 | Mouse or arrow keys | Look around |
 | Shift | Sprint |
-| Space | Jump, or handbrake in a car |
+| Space | Jump, climb the wall in front of you, or handbrake in a car |
 | E | Enter or leave a car, a motorbike or a plane |
 | Left click or F | Fire, hold it for the automatic guns |
 | Right click or C | Aim |
 | 1 to 6, or mouse wheel | Choose a weapon |
 | X | Reload |
 | H | Horn |
+| K | Headlights on or off |
 | M | Map of the area around you, press again for the whole map |
 | On the map | Mouse wheel or + and - zoom, drag or the arrow keys move it. Double-click a place to lock the GPS on it, double-click the pin to remove it |
 | J | List of places to go to: click one, or use the arrow keys and Enter |
@@ -115,11 +119,12 @@ Press J and choose **Fly a plane yourself**. Walk up to the 787 or the 777 and p
 | Down arrow | Nose up |
 | Up arrow | Nose down |
 | Space | Brakes |
+| N | Landing gear up or down |
 | Enter | Land at the airport. A second press takes you straight to the runway |
 | V | Camera: behind the plane, further away, or in the cockpit |
 | E | Leave the plane when it stands still |
 
-Taxi to the runway, hold W, and pull the nose up with the down arrow at about 260 km/h. The line at the bottom of the screen says what to do next. To land, line up with the runway, keep the wings level and sink slowly. The wheels and flaps work by themselves. A hard landing or a building ends the flight.
+Taxi to the runway, hold W, and pull the nose up with the down arrow at about 260 km/h. The line at the bottom of the screen says what to do next. To land, line up with the runway, keep the wings level and sink slowly. The wheels and flaps work by themselves. If you raise the landing gear with N, it stays up until you lower it again, and a warning shows when you come down without it. A hard landing or a building ends the flight.
 
 The plane can also land by itself. While flying, open the map with M and double-click the runway, which is marked in purple, or press Enter. The plane flies to the airport, lines up, lands and stops on the runway. If the airport is far away, press Enter again to go straight to the last kilometres. Any flying key gives you the controls back.
 
@@ -127,6 +132,9 @@ The plane can also land by itself. While flying, open the map with M and double-
 
 - Walk into the amber beacon outside the courier office to start a job. There are five story jobs, then endless timed deliveries.
 - Press V to change the camera. The game remembers one choice for walking and one for driving. In the driver's seat, move the mouse to look around the car.
+- Walk up to a wall and press Space to climb it. W and S go up and down, A and D sideways, Shift climbs faster, and Space lets go. At the top Sakib pulls himself onto the roof. A fall from high up hurts.
+- The headlights come on by themselves after dark. K switches them on or off at any time.
+- The way into the car park of Terminal 3 is at its west end, under the blue sign. The map shows it as "Car park entrance". Each ramp leads straight on to the next deck.
 - Double-click anywhere on the map to lock the GPS there. The purple line shows the way, the box above the small map says the next turn, and leaving the route gives you a new one. The GPS switches off when you arrive. While it is on, it replaces the line to the current job, whose amber dot stays on the map.
 - Taking occupied cars, hitting people and using weapons in public raise your heat. The police then chases you, and shoots back if you fire guns.
 - Gun shops are the orange squares on the map. Walk up to the table and press E. They sell a pistol, a submachine gun, a shotgun, an assault rifle and a scoped rifle, and ammo for each. All of them are invented models. You start with enough money for the pistol.

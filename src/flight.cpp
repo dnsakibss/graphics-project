@@ -12,6 +12,7 @@ static void home(Flyer &f) {
     f.yaw = std::atan2(d.x, d.z);
     f.pitch = f.roll = f.speed = f.vy = f.throttle = f.thrust = f.steer = f.pull = f.gone = f.reverse = 0;
     f.gear = 1;
+    f.gearSet = 0;
     f.flaps = .35f;
     f.air = false;
 }
@@ -65,6 +66,12 @@ void placeFlyer(const Flyer &f) {
     glRotatef(deg(f.roll), 0, 0, 1);
     glTranslatef(0, 0, PLANE_SPECS[f.kind].mainGear);
 }
+const char *gearKey(Flyer &f) {
+    if (!f.air) return "The landing gear stays down on the ground";
+    bool down = f.gearSet ? f.gearSet > 0 : f.gearSpeed ? f.gearSpeed > 0 : f.gear > .5f;
+    f.gearSet = down ? -1 : 1;
+    return down ? "Landing gear up" : "Landing gear down";
+}
 float liftOff(const Flyer &f) { return f.kind == P_77W ? 80 : 74; }
 int flyerNear(float x, float z, float r) {
     int best = -1;
@@ -110,6 +117,9 @@ int flightStep(Flyer &f, float power, float side, float pull, bool brake, float 
     f.pull += clampf(pull - f.pull, -3 * dt, 3 * dt);
     float ground = cityHeight(f.p.x, f.p.z, f.p.y), high = f.p.y - ground;
     float gearTo = high > 45 && f.vy > 0 ? 0 : high < 260 && v < 125 && f.vy < 1 ? 1 : f.gear;
+    if (!f.air) f.gearSet = 0, gearTo = 1;
+    if (f.gearSet) gearTo = f.gearSet > 0 ? 1.f : 0.f;
+    f.gearSpeed = gearTo > f.gear + .01f ? 1 : gearTo < f.gear - .01f ? -1 : 0;
     f.gear += clampf(gearTo - f.gear, -.16f * dt, .16f * dt);
     float flapsTo = !f.air ? (f.throttle > .5f || v < 20 ? .35f : f.flaps) : f.vy > 1 || v > 125 ? clampf((135 - v) / 45, 0, .35f) : clampf((125 - v) / 40, 0, 1);
     f.flaps += clampf(flapsTo - f.flaps, -.12f * dt, .12f * dt);
@@ -261,6 +271,7 @@ bool guideStep(Flyer &f, float &power, float &side, float &pull, bool &brake) {
     V3 q = along(f);
     float v = f.speed, beside = std::fabs(q.z), high = f.p.y - cityHeight(f.p.x, f.p.z, f.p.y);
     guide.left = std::max(0.f, q.x);
+    if (guide.phase || high < 260) f.gearSet = 0;  // it lowers the wheels itself
     power = side = pull = 0;
     brake = false;
     if (!f.air) {  // rolling out

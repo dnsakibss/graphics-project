@@ -286,6 +286,12 @@ void drawLampLens(int t) {
 bool lampsOn(const Car &c) {
     return c.occupied && c.health > 0 && c.stall <= 0;
 }
+bool headsOn(const Car &c) { return lampsOn(c) && c.lights != 2; }
+float headPower(const Car &c, float night) { return !headsOn(c) ? 0 : c.lights == 1 ? std::max(night, .5f) : night; }
+static bool lampsLit(const Car &c, float &night) {  // the head and tail lamps
+    if (c.lights == 1) night = std::max(night, .6f);
+    return headPower(c, night) > .1f;
+}
 static bool blinkNow(const Car &c, int side) {
     if (c.health <= 0 || (c.stall <= 0 && c.blink != side)) return false;
     return std::fmod(G.time + c.type * .13f, .72f) < .38f;
@@ -330,16 +336,17 @@ static void shine(const std::vector<Glow> &g, V3 c, int side = 0) {
 void drawLampLight(const Car &c, float night) {
     const LampSet &s = sets[c.type];
     bool on = lampsOn(c), b[2] = {blinkNow(c, -1), blinkNow(c, 1)}, back = reversing(c);
+    bool lit = lampsLit(c, night);
     if (!s.ready || (!on && !b[0] && !b[1])) return;
     material(MAT_LAMP);
     if (!modern) glDisable(GL_LIGHTING);
     float day = modern ? mix(1.9f, .75f, night) : 1;  // the shaders make lamps brighter at night by themselves
     glBegin(GL_TRIANGLES);
     glNormal3f(0, 1, 0);
-    if (on && night > .1f) shine(s.part[L_HEAD], V3(1, .96f, .86f) * (modern ? .9f : 1.f));
+    if (lit) shine(s.part[L_HEAD], V3(1, .96f, .86f) * (modern ? .9f : 1.f));
     if (on && c.brakeLight)
         shine(s.part[L_TAIL], V3(1, .10f, .07f) * day);
-    else if (on && night > .1f)
+    else if (lit)
         shine(s.part[L_TAIL], V3(.62f, .03f, .03f) * (modern ? .62f : 1.f));
     if (back) shine(s.part[L_REVERSE], V3(1, 1, .96f) * day);
     for (int k = 0; k < 2; k++)
@@ -379,6 +386,7 @@ void drawLampHalos(const Car &c, float night, const View &v, float size, float p
     float e = dot(f, norm(eye));
     bool front = e > 0, on = lampsOn(c), back = reversing(c);
     float x, y, z, face = smooth(.05f, .75f, std::fabs(e)), end = front ? 1.f : -1.f;
+    bool lit = lampsLit(c, night);
     if (face <= 0) return;
     lampAt(c.type, front, x, y, z);
     float slope = std::sin(c.pitch) * -z * end, far = clampf(len(eye) / 60, 0, 1);  // distant lamps are mostly halo
@@ -391,9 +399,9 @@ void drawLampHalos(const Car &c, float night, const View &v, float size, float p
             if (blinkNow(c, -k)) billboard(p + r * .14f, mix(.30f, .55f, far) * size, V3(1, .50f, .08f), .7f * face * power, v.right, v.up);
             continue;
         }
-        if (on && front && night > .1f)
+        if (lit && front)
             billboard(p, mix(.42f, .75f, far) * size, V3(1, .95f, .82f), .75f * night * face * power, v.right, v.up);
-        if (on && !front && (c.brakeLight || night > .1f))
+        if (on && !front && (c.brakeLight || lit))
             billboard(p, (c.brakeLight ? mix(.34f, .55f, far) : mix(.20f, .38f, far)) * size, V3(1, .10f, .06f),
                       (c.brakeLight ? .75f : .45f * night) * face * power, v.right, v.up);
         if (back && !front) billboard(p, .30f * size, V3(1, 1, .95f), .5f * face * power, v.right, v.up);

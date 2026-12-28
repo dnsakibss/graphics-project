@@ -9,6 +9,8 @@ struct Flyer {
     float speed, vy, throttle, thrust, gear, flaps, fan, steer, pull;
     float homeU, homeV, gone;    // where it stands at first, and how long it is still away after a crash
     bool air;
+    int gearSpeed;               // 1 while the wheels go down, -1 while they go up
+    int gearSet;                 // the pilot's own choice: 1 down, -1 up, 0 leaves it to the plane
     float reverse;               // 1: the engines push backwards
 };
 extern std::vector<Flyer> flyers;
@@ -23,6 +25,7 @@ int flyerNear(float x, float z, float r);
 V3 flyerTurn(const Flyer &f, V3 v);   // from the plane's axes to the map's
 V3 flyerPoint(const Flyer &f, V3 p);  // p as in planes.h: from the ground under the nose
 void placeFlyer(const Flyer &f);      // the same as a matrix
+const char *gearKey(Flyer &f);        // raises or lowers the wheels, and says so
 float liftOff(const Flyer &f);        // m/s at which it will fly
 
 // The guided landing: the plane flies itself to the runway of the airport and comes to a stop on it.

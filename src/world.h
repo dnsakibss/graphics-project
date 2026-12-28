@@ -61,6 +61,9 @@ extern bool cityOn;
 inline float sole() { return cityOn ? .03f : .13f; }  // people stand this much above it: the ground is drawn that much higher
 // Pushes a circle out of anything solid. Returns true and the push direction on contact.
 bool pushOut(float &x, float &z, float r, float y, V3 *n);
+// A wall that one can climb: at most r away, its top above y. n points away from it.
+bool wallNear(float x, float z, float r, float y, V3 &n, float &gap, float &top);
+float roofUnder(float x, float z, float y);  // the roof one stands on, 0 without one
 bool insideBuilding(float x, float y, float z);
 bool sightBlocked(float ax, float az, float bx, float bz);
 // 0 green, 1 amber, 2 red for traffic moving in direction d (0 +z, 1 +x, 2 -z, 3 -x)

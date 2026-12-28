@@ -356,6 +356,16 @@ static void pose(const Look &l, const Gait &g, World &w) {
     }
     refresh(b, p, w);
     V3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+    if (g.act == ACT_CLIMB) {  // hands and feet on a wall in front, the left hand moves with the right foot
+        tilt(b, w, B_NECK, X, -.30f);
+        tilt(b, w, B_HEAD, X, -.25f);
+        for (int s = 0; s < 2; s++) {
+            float side = s ? -1.f : 1.f, a = g.cycle * 2 * PI + s * PI, up = std::sin(a), off = std::max(0.f, std::cos(a));
+            reach(b, w, s ? B_RARM : B_LARM, V3(side * .25f, 1.62f + up * .21f, .28f - off * .07f), V3(side * .9f, -.8f, -.5f), 1);
+            hold(b, w, s == 1, norm(V3(-side * .12f, .95f, .30f)), V3(0, -.25f, 1), .45f);
+            reach(b, w, s ? B_RTHIGH : B_LTHIGH, V3(side * .15f, .34f - up * .20f, .17f - std::max(0.f, -std::cos(a)) * .07f), V3(side * .55f, .3f, 1), 1);
+        }
+    }
     if (g.act == ACT_PEDAL)
         for (int s = 0; s < 2; s++) {
             float a = g.cycle * 2 * PI + s * PI;

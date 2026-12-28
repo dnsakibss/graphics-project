@@ -161,23 +161,121 @@ static void terminal3() {
 }
 static void enter();
 static float worldYaw(float along);
-static void carPark() {  // three open decks next to it
+// The car park has three open decks beside the terminal, and a straight ramp up to each of them.
+static const float PARK_U0 = 657, PARK_U1 = 1030, PARK_V0 = 1290.4f, PARK_V1 = 1318.1f, RAMP_V0 = 1298.3f, RAMP_V1 = 1303.7f, PARK_MID = 1304.15f;
+static const float PARK_RAMPS[3][2] = {{684, 720}, {736, 764}, {780, 808}};  // where they start and end
+static float parkDeck(int k) { return k ? k * 3.5f + 1.02f : 0; }
+struct ParkWall {
+    float u0, v0, u1, v1, y0, y1;
+};
+static const std::vector<ParkWall> &parkWalls() {
+    static std::vector<ParkWall> w;
+    if (!w.empty()) return w;
+    auto add = [&](float u0, float v0, float u1, float v1, float y0, float y1) {
+        ParkWall p = {u0, v0, u1, v1, y0, y1};
+        w.push_back(p);
+    };
     for (int k = 1; k <= 3; k++) {
-        concrete(.95f);
-        block(657, 1290.5f, 1030, 1318, k * 3.5f + .6f, k * 3.5f + 1.0f);
-        glColor3f(.30f, .305f, .31f);  // the floor, with a line between any two cars
-        material(MAT_PLAIN);
-        flat(V3(657.1f, 0, 1290.6f), V3(1029.9f, 0, 1290.6f), V3(1029.9f, 0, 1317.9f), V3(657.1f, 0, 1317.9f), k * 3.5f + 1.02f, 1);
+        float h = parkDeck(k), b = parkDeck(k - 1), r0 = PARK_RAMPS[k - 1][0], r1 = PARK_RAMPS[k - 1][1];
+        for (float v : {PARK_V0, PARK_V1}) add(PARK_U0, v, PARK_U1, v, h - .5f, h + 1);
+        for (float u : {PARK_U0, PARK_U1}) add(u, PARK_V0, u, PARK_V1, h - .5f, h + 1);
+        for (float v : {RAMP_V0, RAMP_V1}) add(r0, v, r1, v, b - .2f, h + 1);
+        add(r0, RAMP_V0, r0, RAMP_V1, h - .5f, h + 1);
+        add(r1, RAMP_V0, r1, RAMP_V1, b - .2f, h - 1.1f);
+    }
+    return w;
+}
+static bool parkSpot(float x, float z, float gap, float &u, float &v) {
+    if (!airfield.on) return false;
+    V3 d(x - airfield.o.x, 0, z - airfield.o.z);
+    u = dot(d, airfield.u);
+    v = dot(d, airfield.v);
+    return u > PARK_U0 - gap && u < PARK_U1 + gap && v > PARK_V0 - gap && v < PARK_V1 + gap;
+}
+static bool overRamp(int k, float u, float v) { return u > PARK_RAMPS[k - 1][0] && u < PARK_RAMPS[k - 1][1] && v > RAMP_V0 && v < RAMP_V1; }
+float carParkHeight(float x, float z, float y) {
+    float u, v, best = 0;
+    if (!parkSpot(x, z, 0, u, v)) return 0;
+    for (int k = 1; k <= 3; k++) {
+        float h = parkDeck(k);
+        if (overRamp(k, u, v)) h = mix(parkDeck(k - 1), h, (u - PARK_RAMPS[k - 1][0]) / (PARK_RAMPS[k - 1][1] - PARK_RAMPS[k - 1][0]));
+        if (h <= y + .8f) best = std::max(best, h);
+    }
+    return best;
+}
+float carParkCeiling(float x, float z, float y) {
+    float u, v;
+    if (parkSpot(x, z, 0, u, v))
+        for (int k = 1; k <= 3; k++)
+            if (parkDeck(k) - .45f > y && !overRamp(k, u, v)) return parkDeck(k) - .45f;
+    return 1e9f;
+}
+static void carPark() {
+    const float H = .42f;
+    for (int k = 1; k <= 3; k++) {
+        float h = parkDeck(k), b = parkDeck(k - 1), r0 = PARK_RAMPS[k - 1][0], r1 = PARK_RAMPS[k - 1][1];
+        const float S[4][4] = {{PARK_U0, PARK_V0, PARK_U1, RAMP_V0}, {PARK_U0, RAMP_V1, PARK_U1, PARK_V1}, {PARK_U0, RAMP_V0, r0, RAMP_V1}, {r1, RAMP_V0, PARK_U1, RAMP_V1}};  // around the opening
+        for (const float *q : S) {
+            concrete(.95f);
+            block(q[0], q[1], q[2], q[3], h - H, h - .02f);
+            glColor3f(.30f, .305f, .31f);  // the floor, with a line between any two cars
+            material(MAT_PLAIN);
+            flat(V3(q[0], 0, q[1]), V3(q[2], 0, q[1]), V3(q[2], 0, q[3]), V3(q[0], 0, q[3]), h, 1);
+        }
         glColor3f(.74f, .74f, .72f);
         for (float u = 663 - 1.45f; u < 1027; u += 2.9f)
-            for (float v : {1292.6f, 1310.6f}) flat(V3(u - .06f, 0, v), V3(u + .06f, 0, v), V3(u + .06f, 0, v + 5.2f), V3(u - .06f, 0, v + 5.2f), k * 3.5f + 1.04f, 1);
+            for (float v : {1292.6f, 1310.6f}) flat(V3(u - .06f, 0, v), V3(u + .06f, 0, v), V3(u + .06f, 0, v + 5.2f), V3(u - .06f, 0, v + 5.2f), h + .02f, 1);
         white(.9f);
-        for (float v : {1290.4f, 1318.1f}) slab(V3(656.9f, 0, v), V3(1030.1f, 0, v), .1f, k * 3.5f + .55f, k * 3.5f + 2);
-        for (float u : {656.9f, 1030.1f}) slab(V3(u, 0, 1290.4f), V3(u, 0, 1318.1f), .1f, k * 3.5f + .55f, k * 3.5f + 2);
+        for (float v : {PARK_V0, PARK_V1}) slab(V3(656.9f, 0, v), V3(1030.1f, 0, v), .1f, h - .47f, h + .98f);
+        for (float u : {656.9f, 1030.1f}) slab(V3(u, 0, 1290.4f), V3(u, 0, 1318.1f), .1f, h - .47f, h + .98f);
+        // the ramp
+        for (int i = 0; i < 12; i++) {
+            float a = mix(r0, r1, i / 12.f), c = mix(r0, r1, (i + 1) / 12.f), ya = mix(b, h, i / 12.f), yc = mix(b, h, (i + 1) / 12.f);
+            V3 in(( a + c) / 2, (ya + yc) / 2 - .15f, (RAMP_V0 + RAMP_V1) / 2);
+            material(MAT_PLAIN);
+            glColor3f(i % 2 ? .33f : .36f, i % 2 ? .33f : .36f, i % 2 ? .335f : .365f);
+            quadOut(V3(a, ya + .01f, RAMP_V0), V3(c, yc + .01f, RAMP_V0), V3(c, yc + .01f, RAMP_V1), V3(a, ya + .01f, RAMP_V1), in);
+            concrete(.8f);
+            quadOut(V3(a, std::max(b, ya - .35f), RAMP_V0), V3(c, std::max(b, yc - .35f), RAMP_V0), V3(c, std::max(b, yc - .35f), RAMP_V1), V3(a, std::max(b, ya - .35f), RAMP_V1), in);
+            white(.9f);
+            for (float v : {RAMP_V0, RAMP_V1})  // the sides rise with it
+                for (int e = -1; e <= 1; e += 2) {
+                    float w = v + e * .08f;
+                    V3 m((a + c) / 2, ya, v);
+                    quadOut(V3(a, std::max(b, ya - .4f), w), V3(c, std::max(b, yc - .4f), w), V3(c, yc + .9f, w), V3(a, ya + .9f, w), m);
+                    if (e > 0) quadOut(V3(a, ya + .9f, w), V3(c, yc + .9f, w), V3(c, yc + .9f, w - .16f), V3(a, ya + .9f, w - .16f), m);
+                }
+        }
+        for (float v : {RAMP_V0, RAMP_V1}) slab(V3(r0, 0, v), V3(r1, 0, v), .08f, h - H, h + .98f);  // the rail round the opening
+        slab(V3(r0, 0, RAMP_V0), V3(r0, 0, RAMP_V1), .08f, h - H, h + .98f);
+        slab(V3(r1, 0, RAMP_V0), V3(r1, 0, RAMP_V1), .08f, b, h - H);
+        material(MAT_PLAIN);
+        for (int i = 0; i < 6; i++) {  // black and yellow on the edge that a high load would hit
+            if (i & 1) glColor3f(.05f, .05f, .05f);
+            else glColor3f(.92f, .66f, .04f);
+            float a = mix(RAMP_V0 + .08f, RAMP_V1 - .08f, i / 6.f), c = mix(RAMP_V0 + .08f, RAMP_V1 - .08f, (i + 1) / 6.f);
+            slab(V3(r0 - .05f, 0, a), V3(r0 - .05f, 0, c), .07f, h - H - .02f, h - H + .30f);
+        }
+        glColor3f(.86f, .86f, .84f);  // arrows: up on the ramp's side, and along the lane
+        for (float u : {r0 - 9.f, r0 - 4.f, r1 + 4.f}) {
+            float y = (u > r1 ? h : b) + .03f, v = (RAMP_V0 + RAMP_V1) / 2;
+            flat(V3(u - 1.2f, 0, v - .12f), V3(u + .4f, 0, v - .12f), V3(u + .4f, 0, v + .12f), V3(u - 1.2f, 0, v + .12f), y, 1);
+            flat(V3(u + .4f, 0, v - .5f), V3(u + 1.5f, 0, v), V3(u + 1.5f, 0, v), V3(u + .4f, 0, v + .5f), y, 1);
+        }
     }
     concrete(.9f);
     for (float u = 660; u < 1030; u += 12.3f)
-        for (float v : {1291.4f, 1303.f, 1317.f}) block(u - .3f, v - .3f, u + .3f, v + .3f, 0, 11.2f);
+        for (float v : {1291.4f, PARK_MID, 1317.f}) block(u - .3f, v - .3f, u + .3f, v + .3f, 0, 11.2f);
+    // blue signs at the entrance and along the road, and white letters on them
+    V3 up(0, 1, 0), right(onRight ? 1.f : -1.f, 0, 0), west(-1, 0, 0), town(0, 0, 1), along = V3(0, 0, onRight ? 1.f : -1.f);
+    material(MAT_PLAIN);
+    glColor3f(.02f, .13f, .42f);
+    slab(V3(656.75f, 0, 1296.4f), V3(656.75f, 0, 1305.6f), .06f, 4.15f, 5.4f);
+    for (float u : {700.f, 960.f}) slab(V3(u - 8, 0, 1318.28f), V3(u + 8, 0, 1318.28f), .06f, 4.15f, 5.4f);
+    glColor3f(.95f, .95f, .95f);
+    blockText("PARKING IN", V3(656.66f, 4.42f, 1301), along, up, west, .72f);
+    blockText("PARKING  ENTRY AT THE WEST END", V3(700, 4.50f, 1318.37f), right, up, town, .56f);
+    blockText("PARKING  ENTRY AT THE WEST END", V3(960, 4.50f, 1318.37f), right, up, town, .56f);
 }
 // The cars on its decks. From near by they are the same models as in the streets, further away simple shapes that
 // are kept in one list for each stretch of the building.
@@ -187,6 +285,7 @@ struct Parked {
     V3 paint;
 };
 static const int STRETCHES = 9;
+static int stretchOf(float u) { return std::min(STRETCHES - 1, std::max(0, (int)((u - 657) / 373 * STRETCHES))); }
 static std::vector<Parked> parked[STRETCHES];
 static GLuint parkedList[2][STRETCHES];
 static void fillCarPark() {
@@ -197,11 +296,81 @@ static void fillCarPark() {
     for (int k = 1; k <= 3; k++)
         for (float u = 663; u < 1026; u += 2.9f)
             for (int r = 0; r < 2; r++) {
+                bool blocked = false;
                 if (g.f() > .62f || std::fmod(u - 660 + 1.4f, 12.3f) < 1.7f) continue;  // not through the columns
-                Parked p = {u + g.range(-.12f, .12f), (r ? 1313.2f : 1295.2f) + g.range(-.2f, .2f), k * 3.5f + 1, (g.f() < .75f) == (r == 1) ? 1.f : -1.f, T[g.i(16)], C[g.i(8)]};
-                parked[std::min(STRETCHES - 1, (int)((u - 657) / 373 * STRETCHES))].push_back(p);
+                if (!r)  // the bays beside a ramp cannot be reached
+                    for (int e = k - 1; e < std::min(3, k + 1); e++) blocked = blocked || (u > PARK_RAMPS[e][0] - 2.5f && u < PARK_RAMPS[e][1] + 2.5f);
+                if (blocked) continue;
+                Parked p = {u + g.range(-.12f, .12f), (r ? 1313.2f : 1294.9f) + g.range(-.2f, .2f), parkDeck(k), (g.f() < .75f) == (r == 1) ? 1.f : -1.f, T[g.i(16)], C[g.i(8)]};
+                parked[stretchOf(u)].push_back(p);
             }
 }
+static void parkedReady() {
+    static bool ready = false;
+    if (!ready) fillCarPark();
+    ready = true;
+}
+bool carParkEdges(float &x, float &z, float r, float y, V3 *n) {
+    float u, v;
+    if (!parkSpot(x, z, r + .1f, u, v)) return false;
+    parkedReady();
+    float u0 = u, v0 = v;
+    V3 push;
+    auto away = [&](float a, float b, float c, float d) {  // from a box
+        float cu = clampf(u, a, c), cv = clampf(v, b, d), du = u - cu, dv = v - cv, l = std::sqrt(du * du + dv * dv);
+        if (l >= r) return;
+        if (l < 1e-4f) {
+            if (c - a < d - b) du = u0 < 843 ? 1.f : -1.f, dv = 0;
+            else dv = v0 < PARK_MID ? 1.f : -1.f, du = 0;
+            l = 1;
+        }
+        u = cu + du / l * r;
+        v = cv + dv / l * r;
+        push = V3(du / l, 0, dv / l);
+    };
+    for (const ParkWall &w : parkWalls())
+        if (y > w.y0 && y < w.y1) away(w.u0 - .08f, w.v0 - .08f, w.u1 + .08f, w.v1 + .08f);
+    if (y > 3)
+        for (int i = stretchOf(u - 3); i <= stretchOf(u + 3); i++)
+            for (const Parked &c : parked[i])
+                if (std::fabs(c.u - u) < 4 && y > c.y - .3f && y < c.y + 1.3f) away(c.u - SPEC[c.type].halfW, c.v - SPEC[c.type].halfL, c.u + SPEC[c.type].halfW, c.v + SPEC[c.type].halfL);
+    if (u == u0 && v == v0) return false;
+    V3 p = airfield.at(u, v);
+    x = p.x;
+    z = p.z;
+    if (n) *n = airfield.u * push.x + airfield.v * push.z;
+    return true;
+}
+// One of the parked cars next to the player, to be driven away: it is taken off the deck when take is set.
+bool carParkCar(V3 at, bool take, int &type, V3 &p, float &yaw, V3 &paint) {
+    float u, v;
+    if (at.y < 3 || !parkSpot(at.x, at.z, 0, u, v)) return false;
+    parkedReady();
+    float best = 1.4f;
+    int bi = -1, bk = -1;
+    for (int i = stretchOf(u - 4); i <= stretchOf(u + 4); i++)
+        for (size_t k = 0; k < parked[i].size(); k++) {
+            const Parked &c = parked[i][k];
+            float du = std::max(0.f, std::fabs(c.u - u) - SPEC[c.type].halfW), dv = std::max(0.f, std::fabs(c.v - v) - SPEC[c.type].halfL), d = std::sqrt(du * du + dv * dv);
+            if (std::fabs(c.y - at.y) < 1 && d < best) best = d, bi = i, bk = (int)k;
+        }
+    if (bi < 0) return false;
+    const Parked c = parked[bi][bk];
+    type = c.type;
+    p = airfield.at(c.u, c.v, c.y);
+    yaw = worldYaw(c.yaw > 0 ? PI / 2 : -PI / 2);
+    paint = c.type == C_TAXI ? V3(.95f, .72f, .08f) : c.paint;
+    if (take) {
+        parked[bi].erase(parked[bi].begin() + bk);
+        for (int m = 0; m < 2; m++)
+            if (parkedList[m][bi]) {
+                glDeleteLists(parkedList[m][bi], 1);
+                parkedList[m][bi] = 0;
+            }
+    }
+    return true;
+}
+V3 carParkDoor() { return airfield.at(PARK_U0, (RAMP_V0 + RAMP_V1) / 2); }
 static void simpleCar(const Parked &c) {
     const CarSpec &q = SPEC[c.type];
     float L = q.halfL, W = q.halfW * .97f, H = q.height, belt = H * .60f, low = .22f, deck = H * (c.type == C_PICKUP ? .50f : .57f);
@@ -250,9 +419,7 @@ static void simpleCar(const Parked &c) {
     }
 }
 static void drawParked(const View &v, bool shadow) {
-    static bool ready = false;
-    if (!ready) fillCarPark();
-    ready = true;
+    parkedReady();
     int m = modern ? 1 : 0;
     float wide = 373.f / STRETCHES;
     lit(true);
@@ -1022,7 +1189,7 @@ void airportBuild() {
     for (int k = 0; k < 11; k++)
         for (float v : {1250.f, 1274.f}) solid(650.5f + k * 36.4f, v - .5f, 651.5f + k * 36.4f, v + .5f, 15, false);
     for (float u = 660; u < 1030; u += 12.3f)
-        for (float v : {1291.4f, 1303.f, 1317.f}) solid(u - .3f, v - .3f, u + .3f, v + .3f, 11, false);
+        for (float v : {1291.4f, PARK_MID, 1317.f}) solid(u - .3f, v - .3f, u + .3f, v + .3f, 11, false);
     // Terminals 1 and 2, the domestic terminal, tower, cargo and hangars
     solid(-54, 860, 196, 948.6f, 13);
     for (int h = 0; h < 2; h++)
