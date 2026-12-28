@@ -463,7 +463,6 @@ static void buildCng() {
     glBegin(GL_QUADS);
     material(MAT_GLASS);
     glColor3f(.12f, .15f, .16f);
-    quadOut(V3(-.52f, 1.05f, .725f), V3(.52f, 1.05f, .725f), V3(.52f, 1.60f, .575f), V3(-.52f, 1.60f, .575f), V3(0, 1.3f, 0));
     quadOut(V3(-.34f, 1.16f, -1.305f), V3(.34f, 1.16f, -1.305f), V3(.32f, 1.38f, -1.30f), V3(-.32f, 1.38f, -1.30f), V3(0, 1.2f, 0));
     material(MAT_PLAIN);
     glColor3f(.05f, .05f, .055f);
@@ -491,6 +490,13 @@ static void buildCng() {
     box(-.22f, .535f, -1.34f, .22f, .705f, -1.30f);
     glEnd();
     glEndList();
+}
+static void cngWindow() {
+    material(MAT_GLASS);
+    glColor3f(.12f, .15f, .16f);
+    glBegin(GL_QUADS);
+    quadOut(V3(-.52f, 1.05f, .725f), V3(.52f, 1.05f, .725f), V3(.52f, 1.60f, .575f), V3(-.52f, 1.60f, .575f), V3(0, 1.3f, 0));
+    glEnd();
 }
 static void buildRickshaw() {
     int t = C_RICKSHAW;
@@ -743,6 +749,7 @@ void drawCarBody(int t, V3 paint, float steer, float roll, float dist) {
     col(paint);
     glCallList(paintList[t]);
     glCallList(trimList[t]);
+    if (t == C_CNG && dist >= 0) cngWindow();
     bool three = t == C_CNG || t == C_RICKSHAW;
     GLuint w = t == C_RICKSHAW ? thinWheel : carWheel;
     float inset = t == C_RICKSHAW ? 0 : t == C_BUS ? .16f : .125f, rear = t == C_RICKSHAW ? -.72f : -c.wheelZ;

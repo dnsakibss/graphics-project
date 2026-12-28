@@ -4,7 +4,7 @@ static const char *GLSL_COMMON = R"(#version 330 compatibility
 uniform mat4 uInvView, uShadow; uniform vec3 uEye, uSunDir, uSun, uAmb, uSky, uHorizon; uniform vec2 uScreen, uFogR;
 uniform float uTime, uNight, uRain; uniform int uPass;
 uniform sampler2DArray uAlb, uNrm; uniform sampler2DShadow uShad; uniform sampler2D uRefl;
-uniform vec4 uL[16]; uniform vec3 uLC[16]; uniform int uLN;
+uniform vec4 uL[16]; uniform vec3 uLC[16]; uniform int uLN; uniform float uOpen;
 const float PI = 3.14159265;
 float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h1(i), h1(i + vec2(1, 0)), f.x), mix(h1(i + vec2(0, 1)), h1(i + vec2(1, 1)), f.x), f.y); }
@@ -19,11 +19,11 @@ vec3 brdf(vec3 alb, vec3 f0, float r, vec3 N, vec3 V, vec3 l, float metal) {
 vec3 envCol(vec3 d) { vec3 g = (uSun * .30 + uSky * .45 + uHorizon * .15) * vec3(.24, .22, .20); vec3 town = mix(uHorizon, uSky, .4) * vec3(.46, .43, .40) + g * .4; vec3 c = mix(g, town, smoothstep(-.18, .02, d.y)); return mix(c, skyCol(d), smoothstep(.10, .34, d.y)); }  // sky, a row of buildings and the road
 vec3 fogged(vec3 c, vec3 p) { float d = length(p - uEye); float f = smoothstep(uFogR.x, uFogR.y, d); return mix(c, skyCol(normalize(vec3(p.x - uEye.x, max(p.y - uEye.y, 0.) * .4, p.z - uEye.z))), f); }
 vec3 shade(vec3 alb, vec3 N, vec3 p, float rough, float metal, float ao, vec3 emis, bool ground) {
-    vec3 V = normalize(uEye - p), f0 = mix(vec3(.04), alb, metal); float nd = dot(N, V); if (nd < .05) N = normalize(N + V * (.05 - nd)); float nv = max(dot(N, V), .05);
+    ao *= uOpen; vec3 V = normalize(uEye - p), f0 = mix(vec3(.04), alb, metal); float nd = dot(N, V); if (nd < .05) N = normalize(N + V * (.05 - nd)); float nv = max(dot(N, V), .05);
     vec3 c = dot(N, uSunDir) > 0. ? brdf(alb, f0, rough, N, V, uSunDir, metal) * uSun * PI * shadowSoft(p, N) : vec3(0);
     vec3 amb = mix(uAmb * vec3(.62, .58, .55), uAmb, N.y * .5 + .5); c += amb * alb * (1. - metal) * ao;
     vec3 F = fresnel(f0, nv) * (1. - rough * .75); c += (ground ? skyCol(reflect(-V, N)) : envCol(reflect(-V, N))) * F * ao;
-    if (!ground) for (int i = 0; i < uLN; i++) { vec3 d = uL[i].xyz - p; float q = dot(d, d), R = uL[i].w; if (q > R * R) continue; float w = 1. - q / (R * R); c += min(brdf(alb, f0, max(rough, .2), N, V, d / sqrt(q + .001), metal) * uLC[i] * w * w * PI * 6. / (q + 4.), vec3(2.5)); }
+    if (!ground) for (int i = 0; i < uLN; i++) { vec3 d = uL[i].xyz - p; float q = dot(d, d), R = uL[i].w; if (q > R * R) continue; float w = 1. - q / (R * R); c += min(brdf(alb, f0, max(rough, .2), N, V, d / sqrt(q + .001), metal) * uLC[i] * uOpen * w * w * PI * 6. / (q + 4.), vec3(2.5)); }
     c += emis; return any(isnan(c)) || any(isinf(c)) ? vec3(0) : min(c, vec3(24)); }
 // world or object position -> texture layer, with a bumped normal
 void layer(int L, float scale, vec3 p, inout vec3 N, float bump, out vec3 alb, out float rough, out float ao, out float hgt) {

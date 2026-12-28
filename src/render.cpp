@@ -87,7 +87,7 @@ void screenSync(bool) {}
 int sceneHeight() {
     return 0;
 }
-void renderModern(const Light &, const View &, float, int, int, float, float, const ScenePasses &) {}
+void renderModern(const Light &, const View &, float, int, int, float, float, const ScenePasses &, const View *) {}
 void useTex(GLuint id) {
     if (id) {
         glEnable(GL_TEXTURE_2D);
@@ -96,7 +96,10 @@ void useTex(GLuint id) {
         glDisable(GL_TEXTURE_2D);
 }
 void fx(float, bool) {}
-void lit(bool) {}
+void lit(bool, float) {}
+GLuint rearPicture() {
+    return 0;
+}
 void pointLight(V3, float, V3, float) {}
 #else
 #include "shaders.h"
@@ -498,7 +501,7 @@ struct Target {
     GLuint fb, color, depth;
     int w, h;
 };
-static Target scene, refl, vol, ldr, joined[2], shadowT, bloom[6];
+static Target rear, scene, refl, vol, ldr, joined[2], shadowT, bloom[6];
 static int joinAt, joinAge;
 static GLuint white, vao, cubeVbo, instVbo, emptyVao;
 static GLuint makeTex(int w, int h, GLenum in, GLenum fmt, GLenum type, GLenum filt) {
@@ -537,6 +540,7 @@ static bool make(Target &t, int w, int h, bool hdr, bool depth, bool fine = fals
 static int tw, th;
 static Quality tq;
 static float detail = 1, td;  // how much sharper than one picture pixel per scaled screen pixel, up to screenScale
+static bool haveRear;  // there is a picture for the rear-view mirror
 static bool targets(int w, int h) {
     if (w == tw && h == th && quality == tq && detail == td) return true;
     tw = w;
@@ -545,10 +549,11 @@ static bool targets(int w, int h) {
     td = detail;
     float s = (quality == Q_FULL ? 1.f : .75f) * detail / screenScale;
     int W = (int)(w * s), H = (int)(h * s);
-    bool ok = make(scene, W, H, true, true) && make(refl, W / 2, H / 2, true, true) &&
+    bool ok = make(scene, W, H, true, true) && make(rear, 448, 112, true, true) && make(refl, W / 2, H / 2, true, true) &&
               make(vol, W / 2, H / 2, true, false) && make(ldr, W, H, false, false) && make(joined[0], w, h, false, false, true) &&
               make(joined[1], w, h, false, false, true);
     joinAge = 0;
+    haveRear = false;
     glBindTexture(GL_TEXTURE_2D, refl.color);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     gxGenerateMipmap(GL_TEXTURE_2D);
@@ -693,6 +698,7 @@ static void common(Prog &p) {
     gxUniform1f(p.u("uNight"), fl->night);
     gxUniform1f(p.u("uRain"), fRain);
     gxUniform1i(p.u("uPass"), fPass);
+    gxUniform1f(p.u("uOpen"), 1);
     gxUniform1i(p.u("uAlb"), 1);
     gxUniform1i(p.u("uNrm"), 2);
     gxUniform1i(p.u("uShad"), 3);
@@ -732,7 +738,7 @@ void fx(float gain, bool fog) {
     gxUniform1f(pFx.u("uGain"), gain);
     gxUniform1i(pFx.u("uFogOn"), fog);
 }
-void lit(bool local) {
+void lit(bool local, float open) {
     if (!modern) return;
     if (depthOnly) {
         gxUseProgram(pDepth.id);
@@ -740,6 +746,10 @@ void lit(bool local) {
     }
     gxUseProgram(pLit.id);
     gxUniform1i(pLit.u("uLocal"), local);
+    gxUniform1f(pLit.u("uOpen"), open);
+}
+GLuint rearPicture() {
+    return haveRear ? rear.color : 0;
 }
 static V3 viewer;  // the player's eye, also while the sun or the mirror looks
 static void drawBatches(const View &v, float dd, float thinTo, bool depth) {
@@ -825,7 +835,9 @@ static void groundPass(const Light &L, const View &v, const ScenePasses &p) {
     p.marks(L);
     glDisable(GL_STENCIL_TEST);
 }
-static void worldPass(const Light &L, const View &v, const ScenePasses &p, bool mirror) {
+enum Look3D { LOOK_MAIN, LOOK_FLOOR, LOOK_BACK };  // the picture itself, its image in wet streets, the rear-view mirror
+static void worldPass(const Light &L, const View &v, const ScenePasses &p, Look3D look) {
+    bool mirror = look == LOOK_FLOOR;
     common(pInst);
     common(pLit);
     common(pFx);
@@ -841,7 +853,10 @@ static void worldPass(const Light &L, const View &v, const ScenePasses &p, bool 
     glDisable(GL_BLEND);
     glDepthMask(1);
     glDepthFunc(GL_LEQUAL);
-    float parts = mirror ? 0 : quality == Q_FULL ? 170 : 90;
+    if (look == LOOK_MAIN) p.cabin();
+    glDepthMask(1);
+    glDepthFunc(GL_LEQUAL);
+    float parts = look != LOOK_MAIN ? 0 : quality == Q_FULL ? 170 : 90;
     if (!mirror) {  // depth of the buildings first: walls and streets behind them cost nothing after this
         glColorMask(0, 0, 0, 0);
         drawBatches(v, 0, 0, true);
@@ -852,7 +867,7 @@ static void worldPass(const Light &L, const View &v, const ScenePasses &p, bool 
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_BLEND);
     drawBatches(v, parts, quality == Q_FULL ? 60 : 35, false);
-    p.solids(v, mirror ? PASS_MIRROR : PASS_MAIN);
+    p.solids(v, look == LOOK_MAIN ? PASS_MAIN : PASS_MIRROR);
     p.glows(L);
 }
 // Rows of the mirror image that a floor can show: only those below the horizon, and a little more for the ripples.
@@ -997,7 +1012,7 @@ static void joinFrames(const View &v, const M4 &proj, float shiftX, float shiftY
     tri();
 }
 void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, float time, float rain,
-                  const ScenePasses &p) {
+                  const ScenePasses &p, const View *back) {
     tuneDetail();
     if (!targets(w, h)) {
         quality = Q_CLASSIC;
@@ -1066,12 +1081,43 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     if (int rows = mirrorRows(v, fovDeg, refl.h)) {
         glEnable(GL_SCISSOR_TEST);
         glScissor(0, 0, refl.w, rows);
-        worldPass(L, v, p, true);
+        worldPass(L, v, p, LOOK_FLOOR);
         glDisable(GL_SCISSOR_TEST);
     }
     glBindTexture(GL_TEXTURE_2D, refl.color);
     gxGenerateMipmap(GL_TEXTURE_2D);
     fPass = 0;
+    static int count = 0;
+    if (!back) haveRear = false;
+    if (back && (!haveRear || ++count % (quality == Q_FULL ? 2 : 3) == 0)) {
+        M4 keep = mP;
+        static GLuint dull = 0;  // wet streets in the mirror show the sky, not a picture made for the view ahead
+        V3 h = lin(L.horizon) * .5f;
+        unsigned char c3[4] = {(unsigned char)(clampf(h.x, 0, 1) * 255), (unsigned char)(clampf(h.y, 0, 1) * 255), (unsigned char)(clampf(h.z, 0, 1) * 255), 255};
+        if (!dull) glGenTextures(1, &dull);
+        glBindTexture(GL_TEXTURE_2D, dull);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, c3);
+        bindTex(4, GL_TEXTURE_2D, dull);
+        fEye = viewer = back->eye;
+        fogA = back->fogStart;
+        fogB = back->fogEnd;
+        scrW = rear.w;
+        scrH = rear.h;
+        lineScale = rear.h / 720.f;
+        mP = perspM(REAR_FOV, REAR_WIDE, .25f, 1800);
+        setView(lookM(back->eye, back->fwd, back->right, back->up));
+        gxBindFramebuffer(FB, rear.fb);
+        glViewport(0, 0, rear.w, rear.h);
+        p.behind(true);
+        worldPass(L, *back, p, LOOK_BACK);
+        p.behind(false);
+        haveRear = true;
+        mP = keep;
+        viewer = v.eye;
+        fogA = v.fogStart;
+        fogB = v.fogEnd;
+    }
     fEye = v.eye;
     scrW = scene.w;
     scrH = scene.h;
@@ -1086,7 +1132,7 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     bindTex(4, GL_TEXTURE_2D, refl.color);
     gxBindFramebuffer(FB, scene.fb);
     glViewport(0, 0, scene.w, scene.h);
-    worldPass(L, v, p, false);
+    worldPass(L, v, p, LOOK_MAIN);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glDepthMask(0);
@@ -1142,3 +1188,19 @@ void renderModern(const Light &L, const View &v, float fovDeg, int w, int h, flo
     modern = false;
 }
 #endif
+void nearLens(bool on) {
+    glMatrixMode(GL_PROJECTION);
+    if (on) {
+        float m[16], n = .035f, f = 40;
+        glGetFloatv(GL_PROJECTION_MATRIX, m);
+        glPushMatrix();
+        m[10] = (f + n) / (n - f);
+        m[14] = 2 * f * n / (n - f);
+        glLoadMatrixf(m);
+        glDepthRange(0, .1);  // in front of everything else
+    } else {
+        glPopMatrix();
+        glDepthRange(0, 1);
+    }
+    glMatrixMode(GL_MODELVIEW);
+}

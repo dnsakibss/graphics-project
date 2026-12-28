@@ -9,6 +9,9 @@ struct Gait {  // how one person is moving right now
     float lean = 0, bank = 0;               // into a start or stop, and into a corner
     float twist = 0;                        // legs turned from the chest, for walking sideways while aiming
     float air = 0, land = 0, aim = 0, pitch = 0, look = 0, up = 0;
+    float sight = 0;               // seen through this person's eyes: how far the gun is up in front of them
+    bool mine = false, grips = false;
+    V3 grip[2], pedals;            // where the hands hold the wheel, left and right, and the feet between them, in the person's own axes
     int act = ACT_FREE, hold = 0;  // hold: 0 one-hand tool or pistol, 1 long gun
     bool down = false;             // lying or falling: the points below decide the pose
     V3 pt[15], was[15];
@@ -23,5 +26,6 @@ void ragStep(Gait &g, float dt);  // after fallGait, once per tick
 V3 ragMiddle(const Gait &g);
 float riseGait(Gait &g, V3 at);  // starts getting up and returns the way the person will face
 void peopleFrame();              // once per picture: poses are worked out again
-void drawBody(const Look &l, const Gait &g, V3 at, float yaw, float dist, const void *who, bool shadow);
+void drawBody(const Look &l, const Gait &g, V3 at, float yaw, float dist, const void *who, bool shadow, bool noHead = false);
+V3 headOf(const Look &l, const Gait &g);  // the head's place in the person's own axes, or on the map after a fall
 bool handAt(const void *who, bool left, V3 &p, V3 &fwd, V3 &up);  // where drawBody left the hand, in the same axes
