@@ -1,5 +1,6 @@
 #include "airport.h"
 #include "city.h"
+#include <map>
 #include <queue>
 bool cityOn = false;
 int cityHand = 1;
@@ -32,7 +33,7 @@ static int cw, ch;
 static std::vector<std::vector<int>> roadCells;
 static int ww, wh;
 static std::vector<bool> wet;  // one for every 4 x 4 m
-static RouteField fields[4];
+static RouteField fields[12];
 static int fieldNext;
 
 // ---------- reading the file ----------
@@ -894,7 +895,7 @@ float walkway(const RoadEdge &e) {
 const RouteField &routeField(V3 to, float reach) {
     for (RouteField &f : fields)
         if (f.ok && f.reach >= reach && dist2d(f.to.x, f.to.z, to.x, to.z) < 18 && std::fabs(f.to.y - to.y) < 2) return f;
-    RouteField &f = fields[fieldNext++ % 4];
+    RouteField &f = fields[fieldNext++ % 12];
     f.ok = true;
     f.to = to;
     f.reach = reach * 1.5f;  // some to spare, or it is worked out again and again on the way to a far place
@@ -984,6 +985,48 @@ std::vector<V3> cityRoute(V3 a, V3 b, std::vector<int> *ids) {
     r.push_back(b);
     if (ids) ids->push_back(-1);
     return r;
+}
+V3 cityStep(V3 from, V3 to) {
+    float t = 0, u = 0;
+    int e = nearRoad(from.x, from.z, from.y, &t), g = nearRoad(to.x, to.z, to.y, &u);
+    if (e < 0 || g < 0 || e == g || dist2d(from.x, from.z, to.x, to.z) < 12) return to;
+    // the shortest way back from there. On foot, one-way streets go both ways
+    std::map<int, float> d;
+    typedef std::pair<float, int> Due;
+    std::priority_queue<Due, std::vector<Due>, std::greater<Due>> due;
+    auto reach = [&](int n, float m) {
+        auto k = d.find(n);
+        if (k != d.end() && k->second <= m) return;
+        d[n] = m;
+        due.push(Due(m, n));
+    };
+    reach(roads[g].a, u);
+    reach(roads[g].b, roads[g].len - u);
+    const RoadEdge &q = roads[e];
+    float best = 1e9f;
+    int next = -1, after = -1;
+    for (int i = 0; i < 4000 && !due.empty(); i++) {
+        Due n = due.top();
+        due.pop();
+        if (n.first > d[n.second]) continue;
+        if (n.first >= best) break;
+        for (int k = 0; k < 2; k++)
+            if (n.second == (k ? q.b : q.a)) {
+                float m = n.first + (k ? q.len - t : t);
+                if (m < best) best = m, next = n.second;
+            }
+        for (int w : nodes[n.second].out) reach(wayOf(w).to, n.first + wayOf(w).len);
+    }
+    if (next < 0) return to;
+    if (dist2d(from.x, from.z, nodes[next].x, nodes[next].z) < 5) {  // here already: on to the next one
+        for (int w : nodes[next].out) {
+            auto k = d.find(wayOf(w).to);
+            if (k != d.end() && std::fabs(k->second + wayOf(w).len - d[next]) < .1f) after = wayOf(w).to;
+        }
+        if (after < 0) return to;
+        next = after;
+    }
+    return V3(nodes[next].x, nodes[next].y, nodes[next].z);
 }
 int citySignal(int d, float t) {
     Way w = wayOf(d);

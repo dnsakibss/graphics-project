@@ -10,7 +10,7 @@ struct Input {
          aim = false, reload = false, enter = false, sneak = false, cover = false, special = false;
 };
 
-enum Ai { AI_PARKED, AI_TRAFFIC, AI_PATROL, AI_PLAYER, AI_VAN };
+enum Ai { AI_PARKED, AI_TRAFFIC, AI_PATROL, AI_PLAYER, AI_VAN, AI_MATE, AI_FOE, AI_CONVOY, AI_KINDS };  // from AI_MATE on: only online
 struct Car {
     bool active = false;
     int type = 0;
@@ -33,10 +33,16 @@ struct Car {
     bool occupied = false;
     float tilt = 0, tiltV = 0;           // motorbikes: the lean to the left, and how fast it changes
     float thrown = 0, lying = 0;         // motorbikes: how hard the rider was hit, and the side it fell on
+    // online: whose car it is, -1 for this PC, and what its owner last said about it (see online.h)
+    unsigned net = 0;
+    int owner = -1;
+    bool siren = false;
+    V3 netAt, netV;
+    float netYaw = 0, netPitch = 0, netRoll = 0, netSteer = 0, netAge = 0, turning = 0, foeT = 0, foeFar = 0;
     float speed() const { return std::sqrt(vx * vx + vz * vz); }
     float fwdSpeed() const { return vx * std::sin(yaw) + vz * std::cos(yaw); }
 };
-enum PedState { PED_WALK, PED_FLEE, PED_DOWN, PED_WAIT };
+enum PedState { PED_WALK, PED_FLEE, PED_DOWN, PED_WAIT, PED_FOE };
 struct Ped {
     bool active = false;
     PedState state = PED_WALK;
@@ -45,6 +51,12 @@ struct Ped {
     int bx = 0, bz = 0, c = 0, nbx = 0, nbz = 0, nc = 0;
     Gait gait;
     float health = 100;
+    // online: the same as for cars, and the gunmen of the missions
+    unsigned net = 0;
+    int owner = -1, gun = 0, prey = -1, burst = 0;
+    bool foe = false, aims = false;
+    V3 netAt, spot;
+    float netYaw = 0, netRun = 0, netAge = 0, fireT = 1, planT = 0, lost = 0;
 };
 struct Particle {
     V3 p, v;
@@ -81,6 +93,8 @@ struct Player {
     V3 coverN, peek;                    // away from the cover, and how far one leans out past its end
     float coverTop = 0, coverSide = 0, leave = 0;
     float special = 1;                  // what is left of the slow motion
+    bool rides = false;                 // online: sits beside a friend in the car, who drives
+    int hitBy = -1;                     // the player who hit last
 };
 enum Mode { M_TITLE, M_PLAY, M_PAUSE, M_CAUGHT, M_DOWN };
 struct Objective {
@@ -142,9 +156,10 @@ struct Game {
     int wheel = 0, wheelAt = -1;         // the wheel that is open, W_GUNS or W_RADIO, and the marked part
     V3 wheelPull;                        // where the mouse has pulled the mark
     int viewWalk = 0, viewDrive = 0;     // VIEW_THIRD, VIEW_FAR or VIEW_FIRST
-    bool firstPerson() const { return (pl.car >= 0 || fly >= 0 ? viewDrive : viewWalk) == 2 && mode != M_TITLE; }
+    bool firstPerson() const { return (pl.car >= 0 || fly >= 0 ? viewDrive : viewWalk) == 2 && mode != M_TITLE && !(pl.car >= 0 && pl.rides); }
     int fly = -1;                        // the plane the player is flying
     int shop = -1;                       // the gun shop whose list is open
+    float hitMark = 0;                   // online: shows for a moment that a shot met an enemy
 };
 extern Game G;
 

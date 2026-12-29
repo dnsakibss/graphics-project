@@ -6,6 +6,7 @@
 #include "city.h"
 #include "cockpit.h"
 #include "hud.h"
+#include "online.h"
 #include "render.h"
 #include "sound.h"
 #include <cctype>
@@ -23,7 +24,7 @@ static double lastClick = -1;           // for double clicks on the map
 static bool botMode, quiet, shaders;
 static float camDist = 5, lookIdle = 9, fov = 62;
 static int skipWarp;
-static bool showSpeed = true, limit60, hidden, fullscreen = true;
+static bool showSpeed = true, limit60, covered, fullscreen = true;
 static double lastTime;
 static View view;
 static V3 camPos;
@@ -461,6 +462,9 @@ static void drawActors(Pass pass, const View &view) {
         if (!shadow && d < 34) drawPlates(c.type, c.plate, d);
         if (!shadow && d < 130) drawLampLight(c, lightNow().night);
         if (openRide(c.type)) {  // open vehicles show who is inside
+            int friendly = pillionOf(c);  // a player on the back seat
+            bool guest = friendly >= 0 && !(friendly == myId ? G.mode == M_DOWN : mates[friendly].down);
+            bool played = c.ai == AI_PLAYER || c.ai == AI_MATE;
             bool cng = c.type == C_CNG;
             float turn = c.wheel * .8f;
             if (c.occupied && d < 110) {
@@ -471,20 +475,21 @@ static void drawActors(Pass pass, const View &view) {
                 glScalef(size, size, size);
                 if (havePeople()) {
                     drawBody(c.ai == AI_PLAYER ? G.pl.look : c.driver, riderGait(c), V3(), 0, d, &c, shadow);
-                    if (isBike(c.type)) helmetOn(&c, c.ai == AI_PLAYER ? 0 : (int)(c.cruise * 1000), d);
+                    if (isBike(c.type)) helmetOn(&c, played ? 0 : (int)(c.cruise * 1000), d);
                 } else if (cng)
                     drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, 0, 0, 0, true);
                 else
                     drawPerson(c.ai == AI_PLAYER ? G.pl.look : c.driver, turn, .75f, 0, false);
                 glPopMatrix();
                 if (isBike(c.type)) {
-                    if (c.ai != AI_PLAYER && havePeople() && (int)(c.cruise * 1000) % 5 < 2) {  // two people on some of them
+                    if (havePeople() && (guest || (!played && (int)(c.cruise * 1000) % 5 < 2))) {  // two people on some of them
                         Look l = c.driver;
                         l.body = 1 + (l.body * 7 + c.lane + 3) % (peopleCount() - 1);
+                        if (guest) l = friendly == myId ? G.pl.look : mates[friendly].look;
                         drawBody(l, riderGait(c, true), V3(), 0, d, &c.driver, shadow);
                         helmetOn(&c.driver, (int)(c.cruise * 1000) / 7, d);
                     }
-                } else if (c.ai != AI_PLAYER && c.lane != 3 && c.lane != 4) {  // a passenger on most of them
+                } else if (guest || (!played && c.lane != 3 && c.lane != 4)) {  // a passenger on most of them
                     glPushMatrix();
                     glTranslatef(c.lane % 2 ? .2f : -.2f, cng ? -.02f : .12f, cng ? -.86f : -.74f);
                     glScalef(.84f, .84f, .84f);
@@ -495,6 +500,7 @@ static void drawActors(Pass pass, const View &view) {
                         g.act = ACT_SIT;
                         g.clock = G.time * .8f + c.lane;
                         l.body = 1 + l.body % (peopleCount() - 1);
+                        if (guest) l = friendly == myId ? G.pl.look : mates[friendly].look;
                         drawBody(l, g, V3(), 0, d, &c.driver, shadow);
                     } else
                         drawPerson(l, 0, 0, 0, true);
@@ -511,12 +517,29 @@ static void drawActors(Pass pass, const View &view) {
         if (d > pedsTo) continue;
         if (havePeople()) {
             drawBody(p.look, p.gait, V3(p.x, p.gait.down ? 0 : p.y + sole(), p.z), p.yaw, d, &p, shadow);
-            drawHeld(p.gait, &p, V3(p.x, p.y + sole(), p.z), p.yaw, 0);
+            drawHeld(p.gait, &p, V3(p.x, p.y + sole(), p.z), p.yaw, p.foe ? p.gun : 0);
             continue;
         }
         glPushMatrix();
         placePed(p);
         drawPerson(p.look, p.phase, p.stride, 0, false);
+        glPopMatrix();
+    }
+    for (int i = 0; i < NET_MAX; i++) {  // friends on foot
+        const Mate &m = mates[i];
+        if (!isMate(i) || m.car >= 0 || m.carNet || m.fly >= 0 || !visible(view, m.x, m.z, 2)) continue;
+        float d = dist2d(m.x, m.z, ::view.eye.x, ::view.eye.z);
+        if (d > pedsTo * 1.5f) continue;
+        if (havePeople()) {
+            drawBody(m.look, m.gait, V3(m.x, m.gait.down ? 0 : m.y + .12f, m.z), m.yaw, d, &m, shadow);
+            drawHeld(m.gait, &m, V3(m.x, m.y + .12f, m.z), m.yaw, m.gun);
+            continue;
+        }
+        glPushMatrix();
+        glTranslatef(m.x, m.y + .12f + (m.down ? .15f : 0), m.z);
+        glRotatef(deg(m.yaw), 0, 1, 0);
+        if (m.down) glRotatef(-88, 1, 0, 0);
+        drawPerson(m.look, m.gait.cycle * 2 * PI, clampf(m.run / 4, 0, 1), m.aim, false);
         glPopMatrix();
     }
     if (G.pl.car < 0 && G.fly < 0 && G.mode != M_TITLE && (shadow || (ownEyes() ? pass == PASS_MIRROR : camDist > 1.1f))) {
@@ -719,7 +742,7 @@ static void drawGroundLight(const Light &L) {
                 glColor4f(1, .12f, .08f, back * L.night * k);
                 groundGlow(o - f * (SPEC[c.type].halfL - .3f), f * -1, c.brakeLight ? 5.f : 3.5f, 2.f);
             }
-            if (c.ai == AI_PATROL && G.heat > 0) {
+            if (sirenOn(c)) {
                 if (std::fmod(G.time, .44f) < .22f)
                     glColor4f(1, .08f, .05f, .5f * k);
                 else
@@ -785,7 +808,7 @@ static void drawTransparent(const Light &L) {
         float halo = quality == Q_CLASSIC ? 1 : .6f;  // bloom widens it again
         if (inCabin() && &c == &G.cars[G.pl.car]) continue;
         drawLampHalos(c, L.night, view, halo, quality == Q_CLASSIC ? 1 : .32f);
-        if (c.ai == AI_PATROL && G.heat > 0) {
+        if (sirenOn(c)) {
             bool k = std::fmod(G.time, .44f) < .22f;
             billboard(o + r * (k ? .3f : -.3f) + fwdOf(c.yaw) * .25f + V3(0, s.height + .14f, 0), 1.3f * halo,
                       k ? V3(1, .10f, .06f) : V3(.12f, .3f, 1), .9f, view.right, view.up);
@@ -797,7 +820,12 @@ static void drawTransparent(const Light &L) {
             if (c.active && headPower(c, L.night) > .1f && c.y >= .5f && visible(view, c.x, c.z, 36) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 160)
                 drawBeam(c, headPower(c, L.night) * beamShare(c) * (quality == Q_CLASSIC ? .50f : .06f), .10f);
     useTex(0);
-    if (G.goal.on && G.mode == M_PLAY) beam(G.goal.pos, G.goal.targetCar >= 0 ? 2.4f : 0, V3(1, .66f, .2f));
+    if (G.goal.on && G.mode == M_PLAY) beam(G.goal.pos, opOn() ? G.goal.pos.y + (op.kind == OP_ESCORT || (op.kind == OP_CASE && op.role == 0) ? 2.6f : 0) : G.goal.targetCar >= 0 ? 2.4f : 0, V3(1, .66f, .2f));
+    if (opOn() && G.mode == M_PLAY)
+        for (V3 m : op.marks) {
+            m = m - V3(originX, 0, originZ);
+            if (dist2d(m.x, m.z, G.goal.pos.x, G.goal.pos.z) > 3) beam(m, m.y, op.kind == OP_RACE ? V3(.8f, .9f, 1) * .45f : V3(.25f, .85f, .8f));
+        }
     if (G.gps.on && G.mode == M_PLAY) beam(G.gps.pos, G.gps.pos.y, V3(.62f, .32f, 1));
     fx(9, true);
     for (const Bolt &b : G.bolts) {
@@ -947,9 +975,9 @@ static void queueLights(const Light &L) {
             if (c.brakeLight) pointLight(V3(c.x - f.x * 3.2f, c.y + .8f, c.z - f.z * 3.2f), 6, V3(1, .10f, .06f), .22f * L.night);
         }
     }
-    if (G.heat > 0)
+    if (G.heat > 0 || online())
         for (const Car &c : G.cars)
-            if (c.active && c.ai == AI_PATROL && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 80) {
+            if (c.active && sirenOn(c) && dist2d(c.x, c.z, view.eye.x, view.eye.z) < 80) {
                 bool k = std::fmod(G.time, .44f) < .22f;
                 pointLight(V3(c.x, c.y + 2, c.z), 20, k ? V3(1, .10f, .06f) : V3(.12f, .3f, 1), 1.f);
             }
@@ -997,6 +1025,13 @@ static void queueMovers() {
         float d = dist2d(p.x, p.z, view.eye.x, view.eye.z);
         Near n = {d + 4, &p, V3(p.x, p.y + sole(), p.z), V3(.5f, 2, .5f), p.yaw};
         if (p.active && d < 25 && visible(view, p.x, p.z, 2)) all.push_back(n);
+    }
+    for (int i = 0; i < NET_MAX; i++) {
+        const Mate &m = mates[i];
+        if (!isMate(i) || m.car >= 0 || m.fly >= 0) continue;
+        float d = dist2d(m.x, m.z, view.eye.x, view.eye.z);
+        Near n = {d + 2, &m, V3(m.x, m.y + .12f, m.z), V3(.5f, 2, .5f), m.yaw};
+        if (d < 40 && visible(view, m.x, m.z, 2)) all.push_back(n);
     }
     if (G.pl.car < 0 && G.fly < 0) {
         Near n = {0, &G.pl, V3(G.pl.x, G.pl.y + .12f, G.pl.z), V3(.5f, 2, .5f), G.pl.yaw};
@@ -1116,7 +1151,7 @@ static void updateSound() {
     SoundScene s;
     std::memset(&s, 0, sizeof s);
     const Player &p = G.pl;
-    s.paused = G.mode == M_PAUSE || G.mode == M_TITLE || bigMap || placeMenu >= 0;
+    s.paused = G.mode == M_TITLE || (!online() && (G.mode == M_PAUSE || bigMap || placeMenu >= 0));
     s.driving = p.car >= 0;
     if (s.driving) {
         const Car &c = G.cars[p.car];
@@ -1131,7 +1166,7 @@ static void updateSound() {
     for (const Car &c : G.cars) {
         if (!c.active) continue;
         float d = dist2d(c.x, c.z, p.x, p.z);
-        if (c.ai == AI_PATROL && G.heat > 0 && c.health > 0) nearest = std::min(nearest, d);
+        if (sirenOn(c) && c.health > 0) nearest = std::min(nearest, d);
         if (c.ai == AI_TRAFFIC && d < 60) s.traffic += (1 - d / 60) * clampf(c.speed() / 12, 0, 1) * .35f;
     }
     s.traffic = std::min(1.f, s.traffic);
@@ -1192,6 +1227,32 @@ static void saveSettings() {
         std::fclose(f);
     }
 }
+// The player's name and the last address, for playing online.
+static const char *ONLINE_FILE = "portcalder-online.sav";
+static std::string netSaved;
+static void loadNet() {
+    char line[80];
+    std::string *to[] = {&netMenu.name, &netMenu.address};
+    if (FILE *f = std::fopen(ONLINE_FILE, "r")) {
+        for (std::string *t : to) {
+            if (!std::fgets(line, sizeof line, f)) break;
+            for (char *c = line; *c && t->size() < 40; c++)
+                if (*c >= 32 && *c < 127) *t += *c;
+        }
+        std::fclose(f);
+    }
+    if (netMenu.name.size() > 14) netMenu.name.resize(14);
+    netSaved = netMenu.name + "\n" + netMenu.address;
+}
+static void saveNet() {
+    std::string now = netMenu.name + "\n" + netMenu.address;
+    if (now == netSaved) return;
+    netSaved = now;
+    if (FILE *f = std::fopen(ONLINE_FILE, "w")) {
+        std::fprintf(f, "%s\n", now.c_str());
+        std::fclose(f);
+    }
+}
 static double seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -1223,9 +1284,18 @@ static void display() {
     glutSwapBuffers();
 }
 
+bool onPicture(V3 p, float &x, float &y) {
+    V3 d = p - view.eye;
+    float z = dot(d, view.fwd), t = std::tan(fov * PI / 360) * z * 2;
+    if (z < .6f) return false;
+    x = winW / 2.f + dot(d, view.right) / t * winH;
+    y = winH / 2.f + dot(d, view.up) / t * winH;
+    return x > -50 && x < winW + 50 && y > -50 && y < winH + 50;
+}
+
 // ---------- input ----------
 static bool captured() {
-    return wantMouse && G.mode != M_PAUSE && G.mode != M_TITLE && !bigMap && placeMenu < 0 && !botMode;
+    return wantMouse && !netMenu.open && opMenu < 0 && G.mode != M_PAUSE && G.mode != M_TITLE && !bigMap && placeMenu < 0 && !botMode;
 }
 static void landNow();
 static void applyCursor() {
@@ -1269,7 +1339,43 @@ static void movePlace(int k) {
     while (i > 0 && spawnPlaces[i - 1].group == spawnPlaces[i].group) i--;
     placeMenu = i;
 }
+static void clearKeys() {  // before the letters go somewhere else
+    std::memset(keys, 0, sizeof keys);
+    std::memset(special, 0, sizeof special);
+    mouseFire = mouseAim = shiftHeld = false;
+}
+static void openOnline() {
+    clearKeys();
+    bigMap = false;
+    openNetMenu(true);
+    applyCursor();
+}
+static void openMissions(bool on) {
+    clearKeys();
+    opMenu = on ? opOn() ? 0 : 1 : -1;
+    bigMap = false;
+    applyCursor();
+}
+static void chooseMission(int i) {
+    if (i < 0 || i >= OP_KINDS || (i > 0) == opOn()) return;
+    if (i && playersOn() < OPS[i].least) {
+        G.note = "This mission needs at least two players";
+        G.noteTime = 3;
+        soundPlay(S_CLICK, .5f);
+        return;
+    }
+    openMissions(false);
+    opAsk(i);
+}
+static bool ownTime() {  // online the clock and the weather belong to the host
+    if (!online() || hosting()) return true;
+    G.note = "Only the host can change the time and the weather";
+    G.noteTime = 3;
+    return false;
+}
 static void saveAndQuit() {
+    saveNet();
+    onlineLeave();
     soundClose();
     std::exit(0);
 }
@@ -1281,6 +1387,7 @@ static void changeMap(int by) {
     haveCam = false;
 }
 static void chooseWeather(int kind) {
+    if (!ownTime()) return;
     setWeather(kind);
     saveSettings();
     G.note = std::string("Weather: ") + WEATHER_NAMES[kind];
@@ -1347,9 +1454,46 @@ static bool capsHeld() {  // GLUT does not report this key
 #endif
 }
 static void keyDown(unsigned char k, int, int) {
+    if (netMenu.open || netMenu.writing) {  // these letters are text
+#ifdef _WIN32
+        if (k == 22) {  // Ctrl+V
+            if (OpenClipboard(0)) {
+                if (HANDLE h = GetClipboardData(CF_TEXT))
+                    if (const char *t = (const char *)GlobalLock(h)) {
+                        for (int i = 0; i < 80 && t[i]; i++)
+                            if (t[i] > 32) netMenuKey((unsigned char)t[i]);
+                        GlobalUnlock(h);
+                    }
+                CloseClipboard();
+            }
+            return;
+        }
+#endif
+        netMenuKey(k);
+        applyCursor();
+        return;
+    }
     shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
     k = plainKey(k);
+    if (opMenu >= 0) {
+        if (k == 27 || k == 'o' || k == 'p')
+            openMissions(false);
+        else if (k == 13 || k == ' ')
+            chooseMission(opMenu);
+        else if (k >= '1' && k < '0' + OP_KINDS && !opOn())
+            chooseMission(k - '0');
+        else if ((k == 'w' || k == 's') && !opOn())
+            opMenu = 1 + (opMenu - 1 + (k == 's' ? 1 : OP_KINDS - 2)) % (OP_KINDS - 1);
+        return;
+    }
     keys[k] = true;
+    if (k == 'o' && placeMenu < 0 && G.shop < 0) {
+        if (online() && G.mode != M_PAUSE)
+            openMissions(true);
+        else
+            openOnline();
+        return;
+    }
     if (G.mode == M_TITLE) {
         if (k == 'a' || k == 'd') changeMap(k == 'd' ? 1 : -1);
         if (k == 13 || k == ' ') {
@@ -1382,6 +1526,12 @@ static void keyDown(unsigned char k, int, int) {
         else
             pickGun(k - '1');
     }
+    if (k == 'i' && online()) {
+        clearKeys();
+        netMenu.writing = true;
+        netMenu.line.clear();
+        return;
+    }
     if (k == 27 || k == 'p') {
         if (bigMap)
             bigMap = false;
@@ -1398,7 +1548,10 @@ static void keyDown(unsigned char k, int, int) {
             applyCursor();
         }
         if (k == 'q') saveAndQuit();
-        if (k == 'n') {
+        if (k == 'n' && online()) {
+            G.note = "Leave the online game first (O)";
+            G.noteTime = 3;
+        } else if (k == 'n') {
             eraseSave();
             newGame();
             haveCam = false;
@@ -1441,7 +1594,7 @@ static void keyDown(unsigned char k, int, int) {
         G.noteTime = 3;
     }
     if (k == 13 && G.fly >= 0) landNow();
-    if ((k == 'k' || k == 'h') && G.pl.car >= 0 && G.mode == M_PLAY) {
+    if ((k == 'k' || k == 'h') && G.pl.car >= 0 && !G.pl.rides && G.mode == M_PLAY) {
         Car &c = G.cars[G.pl.car];
         if (c.type == C_RICKSHAW)
             G.note = "A rickshaw has no headlights";
@@ -1463,7 +1616,7 @@ static void keyDown(unsigned char k, int, int) {
         G.note = soundMuted() ? "Sound off" : "Sound on";
         G.noteTime = 2;
     }
-    if (k == 'y') G.clock = std::fmod(G.clock + 2, 24.f);
+    if (k == 'y' && ownTime()) G.clock = std::fmod(G.clock + 2, 24.f);
 }
 static void keyUp(unsigned char k, int, int) {
     shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
@@ -1473,6 +1626,12 @@ static void keyUp(unsigned char k, int, int) {
     if (k == 'q') closeWheel(W_RADIO);
 }
 static void specDown(int k, int, int) {
+    if (netMenu.open || opMenu >= 0) {
+        int by = k == GLUT_KEY_UP ? -1 : k == GLUT_KEY_DOWN ? 1 : 0;
+        if (netMenu.open && by) netMenuMove(by);
+        if (opMenu > 0 && by) opMenu = 1 + (opMenu - 1 + by + OP_KINDS - 1) % (OP_KINDS - 1);
+        return;
+    }
     if (placeMenu >= 0) movePlace(k);
     if (k >= 0 && k < 256) special[k] = true;
     if (G.mode == M_TITLE && (k == GLUT_KEY_LEFT || k == GLUT_KEY_RIGHT)) changeMap(k == GLUT_KEY_RIGHT ? 1 : -1);
@@ -1496,6 +1655,8 @@ static void specUp(int k, int, int) {
 static void hoverPlace(int x, int y) {
     int i = placeMenu >= 0 ? placeAt((float)x, (float)y, winW, winH) : -1;
     if (i >= 0) placeMenu = i;
+    i = opMenu >= 0 ? missionAt((float)x, (float)y, winW, winH) : -1;
+    if (i >= 0) opMenu = i;
 }
 static void landNow() {  // and back from the map to the plane, to watch it
     landPlane();
@@ -1537,6 +1698,25 @@ static void mapMouse(int b, int s, int x, int y) {
     if (twice && mapPick((float)x, (float)y, winW, winH)) landNow();
 }
 static void mouseBtn(int b, int s, int x, int y) {
+    bool click = b == GLUT_LEFT_BUTTON && s == GLUT_DOWN;
+    if (netMenu.open) {
+        int i = netRowAt((float)x, (float)y, winW, winH);
+        if (click && i >= 0) {
+            netMenu.row = i;
+            if (online() || (i != NR_NAME && i != NR_ADDRESS)) netMenuPress(i);
+            applyCursor();
+        }
+        return;
+    }
+    if (opMenu >= 0) {
+        int i = missionAt((float)x, (float)y, winW, winH);
+        if (click && i >= 0) chooseMission(i);
+        return;
+    }
+    if (click && (G.mode == M_PAUSE || G.mode == M_TITLE) && placeMenu < 0 && onlineButtonAt((float)x, (float)y, winW, winH)) {
+        openOnline();
+        return;
+    }
     if (placeMenu >= 0) {
         int i = placeAt((float)x, (float)y, winW, winH);
         if (i >= 0 && b == GLUT_LEFT_BUTTON && s == GLUT_DOWN) choosePlace(i);
@@ -1612,10 +1792,16 @@ static Input readInput() {
 }
 static void step(float dt) {
     if (G.wheel && (G.mode != M_PLAY || bigMap || placeMenu >= 0 || (G.wheel == W_RADIO && G.pl.car < 0))) G.wheel = 0;
-    if (G.mode == M_PAUSE) moveWeather(dt);  // so that a choice shows at once
-    if (G.mode == M_PAUSE || bigMap || placeMenu >= 0) return;
-    Input in = G.mode == M_TITLE ? Input() : botMode ? botInput() : readInput();
+    bool busy = G.mode == M_PAUSE || placeMenu >= 0 || netMenu.open || opMenu >= 0;
+    if (!online()) {
+        if (G.mode == M_PAUSE) moveWeather(dt);  // so that a choice shows at once
+        if (bigMap || (busy && !(G.mode == M_TITLE))) return;
+    }
+    Input in = G.mode == M_TITLE || busy ? Input() : botMode ? botInput() : readInput();
+    bool paused = online() && G.mode == M_PAUSE;  // the others play on, and so does the city
+    if (paused) G.mode = M_PLAY;
     updateGame(in, dt);
+    if (paused && G.mode == M_PLAY) G.mode = M_PAUSE;
     if (cityOn) airportUpdate(G.time);
 }
 static void nap() {  // one millisecond
@@ -1626,7 +1812,7 @@ static void nap() {  // one millisecond
 #endif
 }
 static void windowStatus(int st) {
-    hidden = st == GLUT_HIDDEN || st == GLUT_FULLY_COVERED;
+    covered = st == GLUT_HIDDEN || st == GLUT_FULLY_COVERED;
 }
 static void stayNear() {
     V3 before(originX, 0, originZ);
@@ -1639,7 +1825,7 @@ static void stayNear() {
 }
 static void frame() {
     static double due = 0;
-    double now = seconds(), gap = hidden ? .05 : limit60 ? 1 / 60.5 : .002;  // .002: only so that no step is empty
+    double now = seconds(), gap = covered ? .05 : limit60 ? 1 / 60.5 : .002;  // .002: only so that no step is empty
     while (now < due) {
         if (due - now > .0015) nap();
         now = seconds();
@@ -1647,7 +1833,13 @@ static void frame() {
     due = std::max(due + gap, now);
     float dt = clampf((float)(now - lastTime), 0, .1f);
     lastTime = now;
+    onlinePoll(now);
     stayNear();
+    if (cameraMoved()) haveCam = false;
+    if (!netMenu.open) saveNet();
+    static bool held = false;
+    if (held != captured()) applyCursor();
+    held = captured();
     int n = std::max(1, (int)std::ceil(dt / .0168f));
     for (int i = 0; i < n; i++) step(dt / n);
     if (bigMap) {
@@ -1792,6 +1984,184 @@ static void runBot() {
                 missionCount(), fails, G.time, G.pl.cash, act, stopped, botResets);
     eraseSave();
 }
+// --netbot: a copy of the game without a picture that plays online by itself. --host or --join ADDRESS, --name,
+// --mission N (0: only walks about), --players N: the host waits for them. RATE=4 plays faster than real time.
+static Input netBotInput() {
+    Input in;
+    Player &p = G.pl;
+    static float zap = 0;
+    static V3 roam;
+    static float roamT = 0;
+    zap -= 1 / 60.f;
+    if (const char *ride = std::getenv("NETRIDE")) {  // the host drives, the others get in
+        static int n = 0;
+        n++;
+        if (hosting()) {
+            if (p.car < 0) return botInput();
+            if (n < 60 * 45) return in;
+            G.goal.pos = V3(p.x + 300, 0, p.z);
+            return n > 60 * 90 ? in : botInput();
+        }
+        const Mate &m = mates[0];
+        if (p.car >= 0) {
+            in.enter = n > 60 * std::atoi(ride) && n % 30 == 0;  // and out again
+            in.zap = p.gun && n % 20 == 0;
+            return in;
+        }
+        if (!isMate(0) || m.car < 0 || n > 60 * std::atoi(ride)) return in;
+        float d = dist2d(m.x, m.z, p.x, p.z);
+        G.camYaw = std::atan2(m.x - p.x, m.z - p.z);
+        in.fwd = d > 2.4f;
+        in.enter = d < 3 && n % 30 == 0;
+        return in;
+    }
+    if (op.phase != 1 || G.mode != M_PLAY) return in;
+    bool prey = (op.kind == OP_HUNT && op.role) || (op.kind == OP_CASE && op.role) || (op.kind == OP_BUS && op.role);
+    if (prey && std::getenv("NETSTILL")) return in;  // waits to be caught
+    if (prey || !G.goal.on) {  // somewhere far away
+        V3 r = roam - V3(originX, 0, originZ);
+        if ((roamT -= 1 / 60.f) < 0 || dist2d(r.x, r.z, p.x, p.z) < 40) {
+            float a = rng.range(0, 6.28f);
+            roam = V3(p.x + std::sin(a) * 900 + originX, 0, p.z + std::cos(a) * 900 + originZ);
+            roamT = 60;
+        }
+        G.goal.pos = roam - V3(originX, 0, originZ);
+    }
+    V3 best;
+    float bd = 45;
+    int help = -1;
+    for (int i = 0; i < NET_MAX; i++) {
+        if (!isMate(i)) continue;
+        float d = dist2d(mates[i].x, mates[i].z, p.x, p.z);
+        if (mates[i].down && !OPS[op.kind].versus && d < 90) help = i;
+        if (opHurts(i) && !mates[i].down && d < bd && mates[i].car < 0) bd = d, best = V3(mates[i].x, mates[i].y + 1.2f, mates[i].z);
+    }
+    for (const Ped &q : G.peds)
+        if (q.active && q.foe && q.health > 0 && dist2d(q.x, q.z, p.x, p.z) < bd) bd = dist2d(q.x, q.z, p.x, p.z), best = V3(q.x, q.y + 1.2f, q.z);
+    for (const Car &q : G.cars)
+        if (q.active && q.ai == AI_FOE && q.health > 0 && dist2d(q.x, q.z, p.x, p.z) < bd) bd = dist2d(q.x, q.z, p.x, p.z), best = V3(q.x, q.y + .8f, q.z);
+    bool fight = bd < std::min(44.f, GUNS[p.gun].range - 8) && p.gun && !sightBlocked(p.x, p.z, best.x, best.z), foot = op.kind == OP_GANGS || op.kind == OP_DUEL || (op.kind == OP_HEIST && !op.role);
+    if (help >= 0 && p.car < 0 && !(fight && bd < 9)) {
+        V3 t(mates[help].x, 0, mates[help].z);
+        float d = dist2d(t.x, t.z, p.x, p.z);
+        in.use = d < 2;
+        in.fwd = d > 1.5f;
+        if (d > 15) t = streetStep(V3(p.x, p.y, p.z), t);
+        G.camYaw = std::atan2(t.x - p.x, t.z - p.z);
+        in.sprint = d > 8;
+        return in;
+    }
+    if (fight && (foot || (p.car >= 0 && op.kind == OP_ESCORT))) {
+        V3 d = best - V3(p.x, p.y + 1.6f, p.z);
+        if (p.car < 0) {
+            G.camYaw = std::atan2(d.x, d.z);
+            G.camPitch = -std::atan2(d.y, len(V3(d.x, 0, d.z)));
+            in.aim = true;
+        }
+        in.zap = zap < .1f;
+        if (zap < 0) zap = .2f;
+        in.reload = p.mag[p.gun] == 0;
+        if (p.car < 0) return in;
+    }
+    if (foot && p.car < 0) {  // walks there
+        V3 t = G.goal.on ? G.goal.pos : best;
+        if (!G.goal.on) {
+            float far = 1e9f;
+            for (const Ped &q : G.peds)
+                if (q.active && q.foe && q.health > 0 && dist2d(q.x, q.z, p.x, p.z) < far) far = dist2d(q.x, q.z, p.x, p.z), t = V3(q.x, q.y, q.z);
+            for (int i = 0; i < NET_MAX; i++)
+                if (opHurts(i) && dist2d(mates[i].x, mates[i].z, p.x, p.z) < far) far = dist2d(mates[i].x, mates[i].z, p.x, p.z), t = V3(mates[i].x, 0, mates[i].z);
+        }
+        float d = dist2d(t.x, t.z, p.x, p.z);
+        in.use = d < 1.9f;
+        in.fwd = d > 1.4f;
+        if (d > 12) t = streetStep(V3(p.x, p.y, p.z), t);
+        G.camYaw = std::atan2(t.x - p.x, t.z - p.z);
+        in.sprint = d > 12;
+        return in;
+    }
+    Input b = botInput();
+    if (op.kind == OP_HUNT || op.kind == OP_CASE) b.enter = b.enter && p.car < 0;
+    if (in.zap) b.zap = true;
+    return b;
+}
+static void runNetBot(const char *join, int mission, int players, float secs) {
+    botMode = quiet = true;
+    if (std::getenv("SEED")) rng = Rng(std::atoi(std::getenv("SEED")));
+    if (join)
+        onlineJoin(join);
+    else
+        onlineHost();
+    double rate = std::getenv("RATE") ? std::atof(std::getenv("RATE")) : 1, begin = seconds(), t = 0;
+    bool was = false, asked = false;
+    int phase = -1, kind = 0, steps = 0;
+    float ready = 0;
+    std::string said, title;
+    const char *me = netMenu.name.c_str();
+    while (t < secs) {
+        double now = seconds();
+        onlinePoll(now);
+        if (!was && online()) std::printf("%s: in the game as %d on %s after %.1f s\n", me, myId, maps[mapNow].title.c_str(), now - begin), begin = now, was = true, std::fflush(stdout);
+        if (was && !online()) {
+            std::printf("%s: out of the game: %s\n", me, netMenu.status.c_str());
+            return;
+        }
+        if (!was) {
+            if (now - begin > 40 || (join && netState() == NET_OFF)) {
+                std::printf("%s: could not join: %s\n", me, netMenu.status.c_str());
+                return;
+            }
+            nap();
+            continue;
+        }
+        if ((now - begin) * rate < t) {
+            nap();
+            continue;
+        }
+        t += 1 / 60.;
+        steps++;
+        stayNear();
+        Input in = netBotInput();
+        if (std::getenv("NETDIE") && op.phase == 1 && steps == 60 * std::atoi(std::getenv("NETDIE"))) G.pl.health = 0;
+        updateGame(in, 1 / 60.f);
+        if (cityOn) airportUpdate(G.time);
+        G.ahead = V3(std::sin(G.camYaw) * std::cos(G.camPitch), -std::sin(G.camPitch), std::cos(G.camYaw) * std::cos(G.camPitch));
+        G.eye = V3(G.pl.x, G.pl.y + 1.6f, G.pl.z);
+        for (V3 *v : {&G.eye, &G.ahead})
+            if (v->x != v->x) std::printf("%s: NOT A NUMBER\n", me), std::exit(1);
+        if (hosting() && mission && !asked && playersOn() >= players && (ready += 1 / 60.f) > 3) asked = true, opAsk(mission), begin = now - 9 / rate, t = 9;
+        if (op.phase != phase || op.kind != kind) {
+            std::printf("%s [%.0fs] mission %d phase %d in %d at %.0f,%.0f car %d\n", me, t, op.kind, op.phase, op.in, G.pl.x + originX, G.pl.z + originZ, G.pl.car);
+            if (kind && !op.kind && mission) {
+                t = std::max(t, secs - 3.);
+                begin = seconds() - t / rate;
+            }
+            phase = op.phase, kind = op.kind;
+        }
+        if (G.bannerTitle != title) std::printf("%s [%.0fs] banner %s: %s\n", me, t, G.bannerTitle.c_str(), G.bannerSub.c_str()), title = G.bannerTitle;
+        if (hosting() && G.sayText != said) std::printf("%s [%.0fs] %s: %s\n", me, t, G.sayWho.c_str(), G.sayText.c_str()), said = G.sayText;
+        static Mode mode = M_PLAY;
+        if (G.mode != mode) std::printf("%s [%.1fs] %s, lives %d\n", me, t, G.mode == M_PLAY ? "up again" : G.mode == M_CAUGHT ? "caught" : "down", op.lives), mode = G.mode;
+        if (steps % (std::getenv("NETTRACE") ? 600 : 2400) == 0 && (playersOn() >= players)) {
+            int own = 0, copies = 0, foes = 0, folk = 0, theirs = 0;
+            for (const Car &c : G.cars)
+                if (c.active) c.owner < 0 ? own++ : copies++;
+            for (const Ped &c : G.peds)
+                if (c.active) foes += c.foe, c.owner < 0 ? folk++ : theirs++;
+            std::printf("%s [%.0fs] mode %d health %.0f car %d %.0f km/h goal %.0f m '%s' bar %.2f lives %d score", me, t, G.mode, G.pl.health, G.pl.car, G.pl.car >= 0 ? G.cars[G.pl.car].speed() * 3.6f : 0,
+                        G.goal.on ? dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z) : -1, op.text.c_str(), op.bar, op.lives);
+            for (int i = 0; i < NET_MAX; i++)
+                if (op.in >> i & 1) std::printf(" %d", op.score[i]);
+            std::printf(" | cars %d+%d people %d+%d foes %d", own, copies, folk, theirs, foes);
+            for (int i = 0; i < NET_MAX; i++)
+                if (isMate(i)) std::printf(" | %s at %.0f,%.0f car %d", mates[i].name.c_str(), mates[i].x + originX, mates[i].z + originZ, mates[i].car);
+            std::printf(" | me %.0f,%.0f\n", G.pl.x + originX, G.pl.z + originZ);
+        }
+        std::fflush(stdout);
+    }
+    std::printf("%s: done, cash $%d, %.0f s for %.0f s\n", me, G.pl.cash, seconds() - begin, t);
+    onlineLeave();
+}
 // --check drives an imaginary car along every lane and reports walls and steps in the way.
 static void runCheck() {
     cityCheckPosts();
@@ -1894,7 +2264,9 @@ int main(int argc, char **argv) {
     float hour = -1, px = -1e6f, pz = 0, yaw = 9, secs = 4, pick = C_WAGON, turn = .6f;
     int frames = 0, sky = 0, startView = 0;
     float lookSide = 0, lookDown = -9;
-    bool check = false, bot = false, rain = false, map = false;
+    bool check = false, bot = false, rain = false, map = false, host = false, netBot = false;
+    const char *join = 0;
+    int mission = 0, players = 1;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--bot") bot = true;
@@ -1904,7 +2276,13 @@ int main(int argc, char **argv) {
         if (a == "--full") full = true;
         if (a == "--fast") fast = true;
         if (a == "--nohud") hudOff = true;
+        if (a == "--host") host = true;
+        if (a == "--netbot") bot = netBot = true;
         if (i + 1 < argc) {
+            if (a == "--join") join = argv[i + 1];
+            if (a == "--name") netMenu.name = argv[i + 1];
+            if (a == "--mission") mission = std::atoi(argv[i + 1]);
+            if (a == "--players") players = std::atoi(argv[i + 1]);
             if (a == "--city")
                 city = argv[++i];
             else if (a == "--shot")
@@ -1962,6 +2340,10 @@ int main(int argc, char **argv) {
     glGetError();
     if (!bot && !shot) rng = Rng((unsigned)std::time(0) | 1);
     newGame();
+    if (netBot) {
+        runNetBot(join, mission, players, secs);
+        return 0;
+    }
     if (bot) {
         runBot();
         return 0;
@@ -1999,7 +2381,24 @@ int main(int argc, char **argv) {
             if (!spawnPlaces.empty() && px < -1e5f) goToPlace(3);
         }
         G.viewWalk = G.viewDrive = startView;
+        if (host || join) {  // a picture of an online game: plays along like --netbot
+            if (!netMenu.name.size()) netMenu.name = "Camera";
+            join ? onlineJoin(join) : onlineHost();
+            for (double until = seconds() + 30; !online() && seconds() < until; nap()) onlinePoll(seconds());
+            quiet = true;
+        }
+        double from = seconds();
         for (int i = 0; i < secs * 60; i++) {
+            if (online()) {
+                while (seconds() < from + i / 60.) nap();
+                onlinePoll(seconds());
+                stayNear();
+                if (hosting() && mission && i == 240) opAsk(mission);
+                if (cameraMoved()) haveCam = false;
+                updateGame(netBotInput(), 1 / 60.f);
+                updateCamera(1 / 60.f);
+                continue;
+            }
             if (s == "heat") G.heat = std::max(G.heat, 3.f);
             if (s == "run") keys['w'] = true, shiftHeld = true, keys[' '] = pick == 2 && i > secs * 60 - 18;
             if (s == "climb") keys['w'] = true, keys[' '] = i == 40;
@@ -2067,6 +2466,9 @@ int main(int argc, char **argv) {
             step(1 / 60.f);
             updateCamera(1 / 60.f);
         }
+        if (s == "online") netMenu.open = true;
+        if (s == "missions") opMenu = opOn() ? 0 : 3;
+        if (s == "pause" && online()) G.mode = M_PAUSE;
         bigMap = map;
         bigMapWhole = std::getenv("WHOLE") != 0;
         mapReset();
@@ -2189,7 +2591,13 @@ int main(int argc, char **argv) {
     glutIgnoreKeyRepeat(1);
     glutWindowStatusFunc(windowStatus);
     loadSettings();
+    loadNet();
     screenSync(limit60);
+    if (host) onlineHost();
+    if (join) {
+        openNetMenu(true);
+        onlineJoin(join);
+    }
     if (fullscreen) glutFullScreen();
 #ifdef _WIN32
     timeBeginPeriod(1);  // so that the 60 fps limit can wait in small steps
