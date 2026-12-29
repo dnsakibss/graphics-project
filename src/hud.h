@@ -15,6 +15,11 @@ extern int placeMenu;  // the marked line of the list of places, -1 while it is 
 int placeAt(float x, float y, int w, int h);  // the line under the pointer, -1 beside the list
 bool placesButtonAt(float x, float y, int w, int h);  // the button of the pause screen
 int weatherButtonAt(float x, float y, int w, int h);  // a click on the pause screen, -1 beside the buttons
-const char *const GAME_VERSION = "Version 2.1";
+const char *const GAME_VERSION = "Version 2.2";
 extern std::string speedText;  // the fps counter, empty when it is off
 extern bool hudOff;  // for test pictures
+// playing online
+bool onPicture(V3 p, float &x, float &y);  // from main.cpp: where a point of the world is on the screen, in pixels from the lower left corner
+int netRowAt(float x, float y, int w, int h);      // the lines of the screens, -1 beside them
+int missionAt(float x, float y, int w, int h);
+bool onlineButtonAt(float x, float y, int w, int h);  // on the title and the pause screen

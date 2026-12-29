@@ -1,5 +1,6 @@
 // Everything drawn flat on the screen: map, meters, messages, title and pause screens.
 #include "hud.h"
+#include "online.h"
 #include "airport.h"
 #include "city.h"
 #include "sound.h"
@@ -117,6 +118,7 @@ static void mapWorld(float x, float z, float range) {
         cityDrawMap(x, z, range);
     else
         portMap();
+    if (online() && !G.gps.on && !G.goal.on) return;
     std::vector<V3> r = G.gps.on ? gpsLine() : routeTo(V3(G.pl.x, G.pl.y, G.pl.z), G.goal.pos);  // a locked GPS comes first
     for (int pass = G.gps.on ? 0 : 1; pass < 2; pass++) {
         glLineWidth((pass ? 5 : 8) * hudScale);
@@ -142,7 +144,7 @@ static void pin(float x, float y, float s) {  // its point stands on the place
 }
 static void mapDots(float s) {
     for (const Car &c : G.cars)
-        if (c.active && c.ai == AI_PATROL && c.health > 0 && G.heat > 0) {
+        if (c.active && sirenOn(c) && c.health > 0) {
             bool f = std::fmod(G.time, .5f) < .25f;
             disc(-c.x, c.z, 4.5f * s, f ? CORAL : TEAL, 1, 12);
         }
@@ -152,6 +154,18 @@ static void mapDots(float s) {
     }
     disc(-GARAGE.x, GARAGE.z, 5 * s, TEAL, 1, 4);
     disc(-CLINIC.x, CLINIC.z, 4 * s, V3(.6f, 1, .7f), 1, 4);
+    if (opOn()) {
+        for (const Ped &p : G.peds)
+            if (p.active && p.foe && p.health > 0) disc(-p.x, p.z, 3.4f * s, CORAL, 1, 10);
+        for (const Car &c : G.cars)
+            if (c.active && c.ai == AI_FOE && c.health > 0) disc(-c.x, c.z, 5 * s, CORAL, 1, 12);
+        for (const V3 &m : op.marks) disc(-(m.x - originX), m.z - originZ, 4 * s, TEAL, 1, 12);
+    }
+    for (int i = 0; i < NET_MAX; i++)
+        if (isMate(i)) {
+            disc(-mates[i].x, mates[i].z, 5.6f * s, V3(1, 1, 1), 1, 14);
+            disc(-mates[i].x, mates[i].z, 4.2f * s, playerColour(i), 1, 14);
+        }
     if (G.goal.on) {
         disc(-G.goal.pos.x, G.goal.pos.z, 6.5f * s, V3(.1f, .1f, .1f), .8f, 16);
         disc(-G.goal.pos.x, G.goal.pos.z, 5 * s, AMBER, 1, 16);
@@ -213,6 +227,8 @@ static void miniMap(float cx, float cy, float R) {
     glDisable(GL_STENCIL_TEST);
     if (G.goal.on) rimDot(G.goal.pos, AMBER, cx, cy, R, k);
     if (G.gps.on) rimDot(G.gps.pos, VIOLET, cx, cy, R, k);
+    for (int i = 0; i < NET_MAX; i++)
+        if (isMate(i)) rimDot(V3(mates[i].x, 0, mates[i].z), playerColour(i), cx, cy, R, k);
     arrow(cx, cy, G.pl.yaw - G.camYaw, 8);
     float a = PI / 2 - G.camYaw;
     text(cx + std::cos(a) * (R - 2), cy + std::sin(a) * (R - 2) - 6, 13, "N", CREAM, 1, 1);
@@ -244,14 +260,12 @@ static void controls(float x, float y, float s) {
                                  {"Left Shift", "Sprint"},
                                  {"Space", "Jump, climb a wall, or handbrake"},
                                  {"Left Ctrl", "Stealth mode"},
-                                 {"Right mouse", "Aim and lock on"},
-                                 {"Left mouse", "Fire"},
-                                 {"R", "Reload"},
-                                 {"T", "Take cover"},
+                                 {"Mouse buttons", "Right: aim and lock on. Left: fire"},
+                                 {"R / T", "Reload / take cover"},
                                  {"Tab (hold)", "Weapon wheel, or 1 to 6"},
                                  {"Caps Lock or X", "Special ability: slow motion"},
-                                 {"F", "Enter or leave a car, bike or plane"},
-                                 {"E", "Horn, or see the guns in a shop"},
+                                 {"F", "Get in or out, also with a friend who drives"},
+                                 {"E", "Horn, gun shop, or hold: help up a friend"},
                                  {"Q (hold)", "Radio wheel, or dot and comma"},
                                  {"C", "Look behind"},
                                  {"H or K", "Headlights on or off"},
@@ -260,8 +274,9 @@ static void controls(float x, float y, float s) {
                                  {"V", "Camera: third or first person"},
                                  {"G / B", "Better graphics / weather"},
                                  {"Y / U", "Skip ahead two hours / sound on or off"},
-                                 {"F3 / L", "Fps display / 60 fps limit on or off"},
-                                 {"F11", "Full screen or window"},
+                                 {"O", "Play online with friends, and its missions"},
+                                 {"I", "Online: write to your friends"},
+                                 {"F3 / L / F11", "Fps / 60 fps limit / full screen"},
                                  {"P or Esc", "Pause"}};
     for (size_t i = 0; i < sizeof K / sizeof *K; i++) {
         text(x - 16, y - i * s * 2, s, K[i][0], AMBER, 1, -1);
@@ -651,6 +666,206 @@ static void placeList(float W, float H) {
     }
     text(W / 2, 40, 15, "Click a place, or use the arrow keys and Enter. J closes the list.", TEAL, 1, 1);
 }
+// ---------- playing online ----------
+static const float ROW_H = 40, MISSION_H = 50;
+static float netRowY(int i, float H) { return H - 196 - i * (ROW_H + 8) - (i >= NR_GAMES ? 34 : 0); }
+int netRowAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h);
+    x = x / u - w / u / 2;
+    y = (h - y) / u;
+    for (int i = 0; i < netRows(); i++)
+        if (std::fabs(x) < 270 && y >= netRowY(i, h / u) && y < netRowY(i, h / u) + ROW_H) return i;
+    return -1;
+}
+static float missionY(int i, float H) { return H - 118 - std::max(1, i) * (MISSION_H + 6); }
+int missionAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h);
+    x = x / u - w / u / 2;
+    y = (h - y) / u;
+    for (int i = opOn() ? 0 : 1; i < (opOn() ? 1 : (int)OP_KINDS); i++)
+        if (std::fabs(x) < 370 && y >= missionY(i, h / u) && y < missionY(i, h / u) + MISSION_H) return i;
+    return -1;
+}
+static void onlineButton(float H, float &x, float &y, float &bw) {
+    x = G.mode == M_TITLE ? 74 : 28;
+    y = G.mode == M_TITLE ? 62 : H - 74;
+    bw = G.mode == M_TITLE ? 300 : 178;
+}
+bool onlineButtonAt(float x, float y, int w, int h) {
+    float u = hudUnit(w, h), bx, by, bw;
+    onlineButton(h / u, bx, by, bw);
+    x /= u;
+    y = (h - y) / u;
+    return x >= bx && x < bx + bw && y >= by && y < by + PB_H;
+}
+static void drawOnlineButton(float H) {
+    float x, y, w;
+    onlineButton(H, x, y, w);
+    rect(x, y, w, PB_H, V3(.16f, .26f, .31f), 1);
+    text(x + w / 2, y + 11, 14, G.mode == M_TITLE ? "Play online with friends (O)" : online() ? "Online game (O)" : "Play online (O)", CREAM, 1, 1);
+}
+static std::string addressLine() {
+    std::vector<std::string> a = netAddresses();
+    std::string s;
+    for (size_t i = 0; i < a.size() && i < 4; i++) s += (i ? "   or   " : "") + a[i];
+    return s.empty() ? "no network found" : s;
+}
+static void netScreen(float W, float H) {
+    rect(0, 0, W, H, V3(.03f, .08f, .11f), .92f);
+    text(W / 2, H - 82, 36, "PLAY ONLINE", AMBER, 1, 1);
+    bool blink = std::fmod(lastPoll(), 1.f) < .55f;
+    text(W / 2, H - 116, 14, online() ? hosting() ? "You are the host of this game" : "You are in a friend's game" : "One of you hosts, the others join. Up to 8 players, all with the same version.", CREAM, 1, 1);
+    std::vector<NetGame> none;
+    const std::vector<NetGame> &games = online() ? none : netGames(lastPoll());
+    if (!online()) text(W / 2 - 266, netRowY(NR_GAMES, H) + ROW_H + 10, 13, games.empty() ? "Games on your network: looking for some ..." : "Games on your network", TEAL);
+    for (int i = 0; i < netRows(); i++) {
+        float y = netRowY(i, H);
+        bool on = i == netMenu.row, field = !online() && (i == NR_NAME || i == NR_ADDRESS);
+        rect(W / 2 - 270, y, 540, ROW_H, on ? V3(.72f, .42f, .06f) : V3(.16f, .26f, .31f), field && !on ? .6f : 1);
+        std::string s = online() ? "Leave the online game" : i == NR_HOST ? "Host a game on this PC" : i == NR_JOIN ? "Join the friend at this address" : i >= NR_GAMES ? "Join " + games[i - NR_GAMES].name : "";
+        if (field) {
+            text(W / 2 - 254, y + 14, 14, i == NR_NAME ? "Your name" : "Friend's address", CREAM);
+            std::string v = i == NR_NAME ? netMenu.name : netMenu.address;
+            bool empty = v.empty() && !on;
+            if (on && blink) v += "_";
+            text(W / 2 - 80, y + 13, 16, empty ? i == NR_NAME ? "type it here" : "such as 26.14.80.7" : v.c_str(), CREAM, empty ? .5f : 1);
+        } else
+            text(W / 2, y + 13, 16, s.c_str(), CREAM, 1, 1);
+    }
+    float y = netRowY(netRows() - 1, H) - 36;
+    if (!online() && games.empty()) y -= 30;
+    if (online()) {
+        for (int i = 0; i < NET_MAX; i++) {
+            if (i != myId && !mates[i].on) continue;
+            disc(W / 2 - 252, y + 5, 7, playerColour(i), 1, 16);
+            text(W / 2 - 232, y, 15, (playerName(i) + (i == 0 ? ", host" : "") + (i == myId ? " (you)" : "")).c_str(), CREAM);
+            y -= 26;
+        }
+        if (hosting()) {
+            text(W / 2, y - 14, 15, ("Your address: " + addressLine()).c_str(), AMBER, 1, 1);
+            y -= 34;
+        }
+    }
+    if (!netMenu.status.empty()) wrapText(W / 2, y - 36, 15, netMenu.status, 640, netState() == NET_OFF ? CORAL : TEAL);
+    text(W / 2, 104, 12.5f, "Same Wi-Fi: the host's game shows up in the list by itself.", CREAM, 1, 1);
+    text(W / 2, 82, 12.5f, "Different homes: everybody installs the free Radmin VPN and joins the same network there.", CREAM, 1, 1);
+    text(W / 2, 60, 12.5f, "Then type the address that Radmin VPN shows for the host. It begins with 26.", CREAM, 1, 1);
+    text(W / 2, 28, 14, "Arrow keys and Enter, or the mouse. Esc closes this.", TEAL, 1, 1);
+}
+static void missionList(float W, float H) {
+    rect(0, 0, W, H, V3(.03f, .08f, .11f), .88f);
+    text(W / 2, H - 70, 34, "ONLINE MISSIONS", AMBER, 1, 1);
+    char b[128];
+    std::snprintf(b, sizeof b, opOn() ? "A mission is running" : playersOn() > 1 ? "%d players are here. Anybody can start one for everybody." : "You are alone here. Your friends can join at any time.", playersOn());
+    text(W / 2, H - 100, 13, b, CREAM, 1, 1);
+    for (int i = opOn() ? 0 : 1; i < (opOn() ? 1 : (int)OP_KINDS); i++) {
+        float x = W / 2 - 370, y = missionY(i, H);
+        bool on = i == opMenu, can = !i || playersOn() >= OPS[i].least;
+        rect(x, y, 740, MISSION_H, on ? V3(.72f, .42f, .06f) : V3(.16f, .26f, .31f), can ? 1 : .5f);
+        float a = can ? 1 : .55f;
+        if (!i) {
+            text(W / 2, y + 18, 17, (std::string("End this mission: ") + OPS[op.kind].name).c_str(), CREAM, 1, 1);
+            break;
+        }
+        std::snprintf(b, sizeof b, "%d", i);
+        text(x + 26, y + 16, 20, b, on ? CREAM : AMBER, a, 1);
+        text(x + 54, y + 28, 16, OPS[i].name, CREAM, a);
+        text(x + 54, y + 9, 11.5f, OPS[i].about, CREAM, a);
+        text(x + 724, y + 29, 11.5f, OPS[i].versus ? "Against each other" : "Together", OPS[i].versus ? V3(1, .72f, .62f) : V3(.62f, .95f, .72f), a, -1);
+        if (OPS[i].least > 1) text(x + 724, y + 9, 11, "2 players or more", CREAM, a, -1);
+    }
+    if (hosting()) text(W / 2, 62, 14, ("Friends join you at: " + addressLine()).c_str(), AMBER, 1, 1);
+    if (G.noteTime > 0) text(W / 2, 86, 15, G.note.c_str(), TEAL, 1, 1);
+    text(W / 2, 30, 14, "Arrow keys and Enter, a number, or the mouse. O closes this. To leave the online game: Esc, then O.", TEAL, 1, 1);
+}
+static void nameTags(float u) {
+    for (int i = 0; i < NET_MAX; i++) {
+        if (!isMate(i)) continue;
+        const Mate &m = mates[i];
+        float x, y, d = dist2d(m.x, m.z, G.pl.x, G.pl.z), up = m.fly >= 0 ? 8 : m.car >= 0 ? SPEC[G.cars[m.car].type].height + .5f : m.down ? .9f : 2.15f;
+        if (m.car >= 0 && m.car == G.pl.car) continue;
+        if (m.rides) up += .55f;
+        if ((d > 400 && !m.down) || d > 1500 || !onPicture(V3(m.x, m.y + up, m.z), x, y)) continue;
+        if (opVersus() && op.kind == OP_DUEL && d > 25) continue;  // no hints in a shootout
+        if (op.kind == OP_HUNT && op.phase == 1 && d > 60) continue;
+        x /= u, y /= u;
+        float a = d < 200 ? 1 : .7f;
+        char b[48];
+        std::snprintf(b, sizeof b, d > 60 ? "%s  %d m" : "%s", m.name.c_str(), (int)d);
+        text(x, y + 10, 13, b, m.down ? CORAL : playerColour(i), a, 1);
+        if (m.down)
+            text(x, y + 28, 12, std::fmod(G.time, .8f) < .5f ? "NEEDS HELP" : "", CORAL, 1, 1);
+        else {
+            rect(x - 25, y + 1, 50, 5, V3(.04f, .06f, .08f), .6f * a);
+            rect(x - 24, y + 2, 48 * clampf(m.health / 100, 0, 1), 3, m.health < 35 ? CORAL : V3(.42f, .85f, .48f), a);
+        }
+    }
+}
+static void onlinePanel(float W, float H) {
+    char b[96];
+    if (opOn()) {
+        float y = H - 44;
+        text(28, y, 17, op.text.c_str(), CREAM);
+        if (G.goal.on) {
+            std::snprintf(b, sizeof b, "%d m", (int)dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z));
+            text(28, y - 24, 14, b, AMBER);
+        }
+        if (op.lives >= 0) {
+            std::snprintf(b, sizeof b, "Team lives: %d", op.lives);
+            text(G.goal.on ? 100 : 28, y - 24, 14, b, op.lives < 2 ? CORAL : TEAL);
+        }
+        if (op.phase == 1 && op.timer > 0) {
+            std::snprintf(b, sizeof b, "%d:%02d", (int)op.timer / 60, (int)op.timer % 60);
+            text(W / 2, H - 52, 30, b, op.timer < 10 ? CORAL : CREAM, 1, 1);
+        }
+        if (op.phase == 1 && op.bar >= 0 && !op.barName.empty()) {
+            bool bad = op.kind == OP_HUNT || ((op.kind == OP_BUS || op.kind == OP_ESCORT) && op.bar < .4f);
+            text(W / 2, H - 78, 13, op.barName.c_str(), CREAM, 1, 1);
+            rect(W / 2 - 112, H - 96, 224, 12, V3(.04f, .06f, .08f), .7f);
+            rect(W / 2 - 110, H - 94, 220 * clampf(op.bar, 0, 1), 8, bad ? CORAL : AMBER, 1);
+        }
+        if (op.phase == 0 && op.timer < 3.5f) {
+            std::snprintf(b, sizeof b, "%d", std::max(1, (int)std::ceil(op.timer)));
+            text(W / 2, H / 2 - 60, 90, b, AMBER, 1, 1);
+        }
+    }
+    std::vector<int> who;
+    for (int i = 0; i < NET_MAX; i++)
+        if (i == myId || mates[i].on) who.push_back(i);
+    if (opOn()) std::stable_sort(who.begin(), who.end(), [](int a, int c) { return op.score[a] > op.score[c]; });
+    float y = H - (G.heat > 0 ? 172 : 108);
+    for (int i : who) {
+        bool down = i == myId ? G.mode == M_DOWN || G.mode == M_CAUGHT : mates[i].down;
+        disc(W - 34, y + 5, 5, playerColour(i), 1, 12);
+        std::string s = playerName(i);
+        if (opOn() && !(op.in >> i & 1)) s += " (waits)";
+        if (opOn() && op.kind != OP_RACE && op.kind != OP_HUNT && (op.in >> i & 1)) std::snprintf(b, sizeof b, "%s  %d", s.c_str(), op.score[i]);
+        else std::snprintf(b, sizeof b, "%s", s.c_str());
+        text(W - 48, y, 13, b, down ? CORAL : CREAM, i == myId ? 1 : .85f, -1);
+        y -= 20;
+    }
+    y = H - 104;
+    for (const ChatLine &l : chat) {
+        text(28, y, 13, l.text.c_str(), CREAM, clampf(l.t, 0, 1));
+        y -= 20;
+    }
+    if (G.hitMark > 0) {
+        glLineWidth(2.4f * hudScale);
+        glColor4f(1, .35f, .25f, clampf(G.hitMark * 6, 0, 1));
+        glBegin(GL_LINES);
+        for (int k = 0; k < 4; k++) {
+            float dx = k & 1 ? 1.f : -1.f, dy = k & 2 ? 1.f : -1.f;
+            glVertex2f(W / 2 + dx * 9, H / 2 + dy * 9);
+            glVertex2f(W / 2 + dx * 17, H / 2 + dy * 17);
+        }
+        glEnd();
+    }
+}
+static void writingLine(float W) {
+    rect(W / 2 - 330, 214, 660, 34, V3(.04f, .07f, .09f), .85f);
+    std::string s = "To everybody: " + netMenu.line + (std::fmod(lastPoll(), 1.f) < .55f ? "_" : "");
+    text(W / 2 - 316, 225, 14, s.c_str(), CREAM);
+}
 void drawHud(int w, int h, bool bigMap) {
     if (hudOff) return;
     glMatrixMode(GL_PROJECTION);
@@ -669,6 +884,14 @@ void drawHud(int w, int h, bool bigMap) {
     hudScale = u;
     glScalef(u, u, 1);
     char b[128];
+    if (netMenu.open || (opMenu >= 0 && G.mode != M_TITLE)) {
+        if (netMenu.open)
+            netScreen(W, H);
+        else
+            missionList(W, H);
+        glDisable(GL_LINE_SMOOTH);
+        return;
+    }
     if (G.mode == M_TITLE) {
         glBegin(GL_QUADS);
         glColor4f(.03f, .08f, .11f, .88f);
@@ -699,6 +922,7 @@ void drawHud(int w, int h, bool bigMap) {
             std::snprintf(b, sizeof b, "Continues your save: %s, $%d", n.c_str(), G.pl.cash);
             text(74, 112, 14, b, CREAM);
         }
+        drawOnlineButton(H);
         glDisable(GL_LINE_SMOOTH);
         return;
     }
@@ -783,6 +1007,7 @@ void drawHud(int w, int h, bool bigMap) {
     }
     bool scope = G.aiming && G.pl.gun == G_MARKSMAN && G.pl.gait.aim > .6f && G.pl.car < 0;
     if (scope) scopeView(W, H);
+    if (online()) nameTags(u);
     miniMap(124, 136, 96);
     gunReadout(W);
     if (*streetName()) text(28, 246, 14, streetName(), CREAM);
@@ -819,7 +1044,8 @@ void drawHud(int w, int h, bool bigMap) {
         }
         text(W - 28, H - 142, 13, G.seen ? "Patrol has eyes on you" : "Out of sight, stay hidden", CREAM, 1, -1);
     }
-    if (G.goal.on) {
+    if (online()) onlinePanel(W, H);
+    if (G.goal.on && !opOn()) {
         float d = dist2d(G.pl.x, G.pl.z, G.goal.pos.x, G.goal.pos.z);
         text(28, H - 44, 17, G.goal.text.c_str(), CREAM);
         std::snprintf(b, sizeof b, "%d m", (int)d);
@@ -890,7 +1116,12 @@ void drawHud(int w, int h, bool bigMap) {
         text(W / 2, H * .5f + 58, 15, "Move, or you'll be caught", CREAM, 1, 1);
     }
     if (G.pl.hurtAgo < .6f) rect(0, 0, W, H, CORAL, .25f * (1 - G.pl.hurtAgo / .6f));
-    if (G.mode == M_CAUGHT || G.mode == M_DOWN) {
+    if ((G.mode == M_CAUGHT || G.mode == M_DOWN) && opOn()) {
+        bool alone = OPS[op.kind].versus || playersOn() < 2;
+        rect(0, 0, W, H, V3(.25f, .04f, .03f), clampf(G.modeTime / 3, 0, .35f));
+        text(W / 2, H / 2 + 40, 40, G.mode == M_CAUGHT ? "THEY GOT YOU" : "YOU ARE DOWN", CORAL, 1, 1);
+        text(W / 2, H / 2 + 8, 16, op.phase != 1 ? "" : alone ? "You are back in a moment" : "A friend can help you up: they stand beside you and hold E", CREAM, 1, 1);
+    } else if (G.mode == M_CAUGHT || G.mode == M_DOWN) {
         rect(0, 0, W, H, V3(.03f, .06f, .09f), clampf(G.modeTime / 3, 0, .92f));
         text(W / 2, H / 2, 44, G.mode == M_CAUGHT ? "PULLED OVER" : "OUT COLD", CORAL, 1, 1);
         text(W / 2, H / 2 - 40, 16, G.mode == M_CAUGHT ? cityOn ? "The traffic police want a word" : "The Harbor Patrol wants a word" : "Someone called the clinic",
@@ -900,18 +1131,20 @@ void drawHud(int w, int h, bool bigMap) {
     if (G.mode == M_PAUSE) {
         rect(0, 0, W, H, V3(.03f, .08f, .11f), .84f);
         text(W / 2, H - 80, 40, "PAUSED", AMBER, 1, 1);
-        controls(W / 2 - 60, H - 112, 10.3f);
+        controls(W / 2 - 60, H - 112, 9.8f);
         if (!spawnPlaces.empty()) {
             rect(W - 28 - PB_W, H - 74, PB_W, PB_H, V3(.16f, .26f, .31f), 1);
             text(W - 28 - PB_W / 2, H - 63, 14, "Go to a place (J)", CREAM, 1, 1);
         }
+        drawOnlineButton(H);
         weatherButtons(W);
-        text(W / 2, 56, 16, "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
+        text(W / 2, 56, 16, online() ? "Enter or P resumes. The others play on. O: leave the online game. Q quits." : "Enter or P resumes. Q saves and quits. N starts a new game.", TEAL, 1, 1);
     }
     if (G.mode == M_PLAY && G.time < 14 && G.mission == 0 && G.step < 0) {
         rect(W - 474, H - 664, 458, 502, V3(.04f, .07f, .09f), .72f);
         controls(W - 326, H - 186, 10.3f);
     }
+    if (netMenu.writing) writingLine(W);
     if (!speedText.empty()) {
         rect(W / 2 - 200, 6, 400, 26, V3(.04f, .07f, .09f), .72f);
         text(W / 2, 13, 13, speedText.c_str(), CREAM, 1, 1);

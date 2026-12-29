@@ -24,6 +24,7 @@
 					<Add library="glu32" />
 					<Add library="opengl32" />
 					<Add library="winmm" />
+					<Add library="ws2_32" />
 					<Add library="gdi32" />
 				</Linker>
 			</Target>
@@ -45,6 +46,7 @@
 					<Add library="glu32" />
 					<Add library="opengl32" />
 					<Add library="winmm" />
+					<Add library="ws2_32" />
 					<Add library="gdi32" />
 				</Linker>
 			</Target>
@@ -86,6 +88,7 @@
 		<Unit filename="src/cockpit.h" />
 		<Unit filename="src/cityview.cpp" />
 		<Unit filename="src/common.h" />
+		<Unit filename="src/coop.cpp" />
 		<Unit filename="src/flight.cpp" />
 		<Unit filename="src/flight.h" />
 		<Unit filename="src/game.cpp" />
@@ -98,6 +101,10 @@
 		<Unit filename="src/hud.cpp" />
 		<Unit filename="src/hud.h" />
 		<Unit filename="src/main.cpp" />
+		<Unit filename="src/net.cpp" />
+		<Unit filename="src/net.h" />
+		<Unit filename="src/online.cpp" />
+		<Unit filename="src/online.h" />
 		<Unit filename="src/people.cpp" />
 		<Unit filename="src/people.h" />
 		<Unit filename="src/planes.cpp" />

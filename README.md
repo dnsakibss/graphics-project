@@ -6,7 +6,7 @@
 
 You are Sakib, a courier with a Toyota Corolla Fielder. Drive through Dhaka, Chattogram and Sylhet, or play the first story in the invented harbor city of Port Calder. Take jobs, dodge rickshaws and buses, borrow other cars and motorbikes, fly a Dreamliner from Hazrat Shahjalal International Airport and lose the police.
 
-[Play it on Windows](#play-it-on-windows) · [Build it in Code::Blocks](#build-it-in-codeblocks) · [Controls](#controls) · [Cars](#cars) · [Maps](#maps)
+[Play it on Windows](#play-it-on-windows) · [Build it in Code::Blocks](#build-it-in-codeblocks) · [Play online with friends](#play-online-with-friends) · [Controls](#controls) · [Cars](#cars) · [Maps](#maps)
 
 ## Pictures
 
@@ -69,6 +69,7 @@ First person from the driver's seat
 - First person and third person cameras, on foot and in every vehicle
 - Car interiors with working dials, a rear-view mirror, a screen that shows the GPS, and wipers
 - A map that zooms from the whole region down to single buildings, and a GPS that shows the way and says the next turn
+- Online play for up to 8 friends, with eight missions: a street race, gunmen in waves, a heist, a manhunt and more
 - Five story jobs on each map, then endless timed deliveries
 - Traffic, traffic lights, pedestrians and police who chase you
 - Day and night, road reflections, glowing signs and real-time shadows
@@ -80,6 +81,54 @@ First person from the driver's seat
 2. Open `bin/Win64` and run `PortCalder.exe`.
 
 Keep all the folders together. The program needs `libfreeglut.dll` beside it, and it reads the streets from `maps` and the cars from `cars`.
+
+## Play online with friends
+
+![Two players in a street race through Dhanmondi](docs/online-race.jpg)
+
+One of you hosts the game on their own PC and the others join it. Nothing has to be paid or rented. Up to 8 players share the same city, the same traffic and the same weather. Everybody needs the same version of the game, so download it again if it says that the versions differ.
+
+### On the same Wi-Fi
+
+1. Everybody starts the game and presses O, then types a name.
+2. One player picks the map on the title screen first, presses O and chooses **Host a game on this PC**.
+3. Windows asks the host whether the game may use the network. Allow it for private **and** public networks.
+4. The others press O. The host's game appears in the list by itself. Click it.
+
+### From different homes
+
+1. Everybody installs [Radmin VPN](https://www.radmin-vpn.com), which is free. It makes your PCs behave as if they were on the same Wi-Fi.
+2. One player creates a network in Radmin VPN and tells the others its name and password. The others join that network.
+3. One player hosts as above.
+4. The others press O and type the address that Radmin VPN shows for the host, which begins with 26. Then choose **Join the friend at this address**.
+
+If joining fails, check that all of you are online in Radmin VPN, that the address is the host's, and that the host allowed `PortCalder.exe` in the Windows firewall (Windows Security, Firewall & network protection, Allow an app through firewall). The game uses port 27115, TCP and UDP. The host's game must stay open: when the host leaves, the online game ends.
+
+### Online missions
+
+![The list of online missions](docs/online-missions.jpg)
+
+Press O while you are online. Anybody can start a mission for everybody.
+
+| Mission | What you do | Players |
+| --- | --- | --- |
+| Midnight Grand Prix | A street race through the traffic, gate after gate | 1 or more, against each other |
+| Gang War | Five waves of gunmen shoot at you, the later ones with better guns and cars | 1 or more, together |
+| The Big Heist | Beat the guards, grab the money bags, then escape from the police and the gang to the buyer | 1 or more, together |
+| Medicine Run | Escort a van full of medicine while gunmen attack it from fast cars | 1 or more, together |
+| The Bus Must Not Stop | A bomb goes off if the bus drops below 20 km/h. One drives it, the others fetch tools and drive right beside it to cut the wires | 2 or more, together |
+| Manhunt | One of you runs for four minutes, the others are the police and have to box them in | 2 or more, against each other |
+| Hot Suitcase | Hold the suitcase for 60 seconds. Ram whoever has it to steal it | 2 or more, against each other |
+| Shootout | Everybody against everybody, the first to 10 wins | 2 or more, against each other |
+
+![Two players run down a street in Gang War, with gunmen as red dots on the map](docs/online-gang-war.jpg)
+
+- In the missions you play together, a friend who goes down can be helped up: stand beside them and hold E. If nobody comes, they come back after a while and the team loses a life.
+- Press F at a car that a friend drives to ride along. You can shoot the pistol and the submachine gun from there. F gets out again.
+- Guns for a mission are lent to you. Your own guns and ammo come back afterwards, and you keep the money you won.
+- Friends have a name over their head and a dot on the map. Outside the missions players cannot hurt each other.
+- Press I to write to everybody.
+- Pausing does not stop the game for the others. Slow motion does not work online, and only the host can change the time and the weather. The story jobs wait until you play alone again.
 
 ## Controls
 
@@ -97,8 +146,10 @@ Keep all the folders together. The program needs `libfreeglut.dll` beside it, an
 | Tab (hold) | Weapon wheel: mark a weapon with the mouse and let go. A short press takes the next one |
 | 1 to 6, or mouse wheel | Choose a weapon |
 | Caps Lock or X | Special ability: slow motion |
-| F | Enter or leave a car, a motorbike or a plane |
-| E | Horn in a car. On foot: see the guns in a shop |
+| O | Play online with friends. While you are online: the list of missions |
+| I | Online: write to everybody |
+| F | Enter or leave a car, a motorbike or a plane, also a car that a friend drives |
+| E | Horn in a car. On foot: see the guns in a shop, or hold it to help up a friend |
 | Q (hold) | Radio wheel in a car. A short press takes the next station |
 | . and , | Next and last radio station |
 | C (hold) | Look behind |
@@ -251,10 +302,13 @@ You play Sakib, in a black leather jacket. Everyone else has everyday clothes. B
 | `src/bikes.cpp` | The motorbikes and how people sit on them |
 | `src/guns.cpp` | The guns' data and models, and the gun shops |
 | `src/gps.cpp` | The GPS: finding the way, following it and the next turn |
+| `src/net.cpp` | The connection between the PCs of an online game |
+| `src/online.cpp` | What the players see of each other: people, cars, planes, shots and messages |
+| `src/coop.cpp` | The rules of the online missions |
 | `src/hud.cpp` | Map, meters, text and menus |
 
 Good first changes: car speed and grip in the `SPEC` table (`cars.cpp`), jobs in `writeMissions()` (`game.cpp`), and which district goes where in `zoneOf()` (`world.cpp`).
 
-`portcalder --bot --city dhaka` plays the story jobs by itself without drawing and prints the result. It resets the save file for that map.
+`portcalder --bot --city dhaka` plays the story jobs by itself without drawing and prints the result. It resets the save file for that map. `portcalder --netbot --host --mission 2 --players 2` and `portcalder --netbot --join 127.0.0.1` do the same for an online mission.
 
 freeglut is included under its own license, in `freeglut/COPYING.txt`.
